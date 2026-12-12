@@ -25,6 +25,12 @@ struct DiagnosticsScreen: View {
                 LabeledContent("Автопоиск LRCLIB", value: model.autoSearch ? "Включён" : "Выключен")
                 if !model.searchStatus.isEmpty { Text(model.searchStatus) }
             }
+            Section("Фоновая работа") {
+                NavigationLink("Фоновая диагностика") { MotionProbeScreen(model: model) }
+                    .accessibilityIdentifier("motion.open")
+                Text("Добровольный тест CoreLocation и доставки кадров. Не заменяет штатную парковочную блокировку.")
+                    .font(.footnote)
+            }
             Section("Проверка автомобильного дисплея") {
                 NavigationLink("Проверка видеовыхода") { VideoRouteProbeScreen() }
                 Text("Штатный AirPlay Video. Проверка на стоянке, отдельно от музыки. Наличие маршрута не подтверждает положение P.")

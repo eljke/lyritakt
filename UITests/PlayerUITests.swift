@@ -113,6 +113,26 @@ final class PlayerUITests: XCTestCase {
         add(attachment)
     }
 
+    func testMotionProbeIsOffByDefault() {
+        let app = XCUIApplication()
+        app.launch()
+        app.buttons["Настройки"].tap()
+        app.buttons["Диагностика"].tap()
+        let link = app.descendants(matching: .any)["motion.open"].firstMatch
+        if !link.isHittable { app.swipeUp() }
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        let status = app.staticTexts["motion.status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertEqual(status.label, "Не запущен")
+        XCTAssertFalse(app.switches["motion.remote"].isEnabled)
+        XCTAssertTrue(app.buttons["motion.toggle"].isEnabled)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Motion diagnostic is opt-in (no location request)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testYandexModeShowsAccountSetupWithoutStartingPlayback() {
         let app = XCUIApplication()
         app.launch()

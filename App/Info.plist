@@ -12,6 +12,10 @@
   <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>NSSupportsLiveActivities</key><true/>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>LyriTakt проверяет сигнал движения и доставку событий во время добровольного двухминутного теста. Координаты не сохраняются и не передаются.</string>
+  <key>UIBackgroundModes</key>
+  <array><string>location</string></array>
   <key>UILaunchScreen</key><dict/>
   <key>UISupportedInterfaceOrientations</key>
   <array>

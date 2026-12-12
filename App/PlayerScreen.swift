@@ -19,10 +19,11 @@ struct PlayerScreen: View {
     @State private var errorText: String?
 
     private var running: Bool { scenePhase != .background }
-    private var connection: UUID? { running && model.mode == .ynison && model.hasToken ? model.connectionID : nil }
-    private var artistRequest: String? { connection.flatMap { id in model.track.map { "\(id)/\($0.id)" } } }
+    private var observing: Bool { running || model.motionProbe.canObserveInBackground }
+    private var connection: UUID? { observing && model.mode == .ynison && model.hasToken ? model.connectionID : nil }
+    private var artistRequest: String? { running ? connection.flatMap { id in model.track.map { "\(id)/\($0.id)" } } : nil }
     private var cardRunning: Bool {
-        PlayerActivity.labLyricsEnabled ? scenePhase == .active : running
+        PlayerActivity.labLyricsEnabled ? scenePhase == .active : observing
     }
 
     var body: some View {
@@ -111,8 +112,13 @@ struct PlayerScreen: View {
         } message: {
             Text(errorText ?? "")
         }
-        .onChange(of: running) { _, isRunning in
-            if !isRunning { model.suspend() }
+        .onChange(of: observing) { _, isObserving in
+            if !isObserving { model.suspend() }
+        }
+        .onChange(of: scenePhase) { _, _ in model.motionProbe.expireIfNeeded() }
+        .onChange(of: model.mode) { _, _ in model.motionProbe.stop(reason: "Источник изменён") }
+        .onChange(of: model.hasToken) { _, available in
+            if !available { model.motionProbe.stop(reason: "Доступ к Ynison отключён") }
         }
         .task(id: connection) {
             if connection != nil { await model.observe() }
@@ -140,9 +146,16 @@ struct PlayerScreen: View {
                     return
                 }
                 do {
-                    try await activity.publish(model.activityState(forceStale: false), start: start)
+                    model.motionProbe.expireIfNeeded()
+                    if !running && !model.motionProbe.canObserveInBackground { return }
+                    let validity = model.activityValidity(inBackground: !running)
+                    let submitted = try await activity.publish(
+                        model.activityState(forceStale: !running && validity <= .zero),
+                        start: start && running,
+                        validFor: validity)
+                    if submitted { model.motionProbe.recordActivitySubmission() }
                     start = false
-                    try await Task.sleep(for: .milliseconds(250))
+                    try await Task.sleep(for: .milliseconds(PlayerActivity.labLyricsEnabled ? 250 : (running ? 1000 : 2000)))
                 } catch is CancellationError {
                     return
                 } catch {
