@@ -33,6 +33,20 @@ final class VideoTimelineTests: XCTestCase {
         XCTAssertNil(movie.target(anchor: nil, at: start, freshness: .seconds(45)))
     }
 
+    func testNaturalEndCanWaitForNextTrackOnlyWhileFresh() throws {
+        let old = try XCTUnwrap(VideoTimeline(lines: LRC.parse("[00:00]Old"), durationMS: 5000, offsetMS: 0))
+        let anchor = PlaybackAnchor(positionMS: 4900, durationMS: 5000, isPaused: false, speed: 1, observedAt: start)
+        let end = start.advanced(by: .milliseconds(100))
+        XCTAssertFalse(old.waitingForNextTrack(anchor: anchor, at: start))
+        XCTAssertNil(old.target(anchor: anchor, at: end, freshness: .seconds(45)))
+        XCTAssertTrue(old.waitingForNextTrack(anchor: anchor, at: end))
+        XCTAssertFalse(old.waitingForNextTrack(anchor: anchor, at: start.advanced(by: .seconds(45))))
+        XCTAssertFalse(old.waitingForNextTrack(anchor: nil, at: end))
+        let next = try XCTUnwrap(VideoTimeline(lines: LRC.parse("[00:00]New"), durationMS: 5000, offsetMS: 0))
+        let fresh = PlaybackAnchor(positionMS: 0, durationMS: 5000, isPaused: false, speed: 1, observedAt: end)
+        XCTAssertEqual(next.target(anchor: fresh, at: end, freshness: .seconds(45))?.window.current, "New")
+    }
+
     func testNoEmptyOrUnboundedMovie() throws {
         XCTAssertNil(VideoTimeline(lines: [], durationMS: 1200, offsetMS: 0))
         let lines = try LRC.parse("[00:02]A")

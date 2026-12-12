@@ -84,8 +84,24 @@ final class ParkedVideoSession {
                 guard now < deadline else { stop("Время показа истекло"); return }
                 guard let target = timeline.target(anchor: model.anchor, at: now,
                                                    freshness: .seconds(model.mode == .demo ? 86400 : 45)) else {
+                    if model.mode == .ynison && timeline.waitingForNextTrack(anchor: model.anchor, at: now) {
+                        if video.currentItem != nil {
+                            video.pause()
+                            video.replaceCurrentItem(with: nil)
+                            player = nil
+                            cue = ""
+                            external = false
+                            previousRate = nil
+                            status = "Ждём следующую запись"
+                        }
+                        try await Task.sleep(for: .milliseconds(150))
+                        continue
+                    }
                     stop("Конец записи или потеря позиции. Показ остановлен.")
                     return
+                }
+                if video.currentItem == nil {
+                    video.replaceCurrentItem(with: AVPlayerItem(url: url))
                 }
                 if external && !video.isExternalPlaybackActive {
                     stop("Внешний маршрут отключён")

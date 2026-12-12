@@ -27,6 +27,11 @@ public struct VideoTimeline: Sendable {
         return LRC.window(in: lines, at: ms + offsetMS)
     }
 
+    public func waitingForNextTrack(anchor: PlaybackAnchor?, at now: ContinuousClock.Instant) -> Bool {
+        guard let anchor, anchor.durationMS == durationMS, !anchor.isStale(at: now) else { return false }
+        return anchor.position(at: now) == durationMS
+    }
+
     public func target(anchor: PlaybackAnchor?, at now: ContinuousClock.Instant, freshness: Duration) -> Target? {
         guard let anchor, anchor.isValid, anchor.durationMS == durationMS,
               anchor.observedAt <= now, anchor.observedAt.duration(to: now) < freshness else { return nil }
