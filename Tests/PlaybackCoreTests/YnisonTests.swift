@@ -49,6 +49,15 @@ final class YnisonTests: XCTestCase {
         XCTAssertNil(state.phoneID(preferred: "missing"))
     }
 
+    func testMissingProgressIsUnknownButExplicitZeroIsValid() throws {
+        let frame = String(decoding: fixture(), as: UTF8.self)
+        let missing = frame.replacingOccurrences(of: #""progressMs":"3000","#, with: "")
+        let zero = frame.replacingOccurrences(of: #""progressMs":"3000""#, with: #""progressMs":"0""#)
+        let now = ContinuousClock().now
+        XCTAssertNil(try YnisonWire.state(from: Data(missing.utf8), observedAt: now).anchor)
+        XCTAssertEqual(try YnisonWire.state(from: Data(zero.utf8), observedAt: now).anchor?.positionMS, 4000)
+    }
+
     func testPauseAndStalePositionStayStill() {
         let time = ContinuousClock().now
         let paused = PlaybackAnchor(positionMS: 1000, durationMS: 50_000, isPaused: true, speed: 1, observedAt: time)

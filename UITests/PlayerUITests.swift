@@ -5,6 +5,22 @@ final class PlayerUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testManualPreviewWithoutAccount() {
+        let app = XCUIApplication()
+        app.launch()
+        let preview = app.buttons["Свой LRC"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        preview.tap()
+        let editor = app.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.tap()
+        editor.typeText("[00:00]First line[ ]")
+        app.buttons["Показать"].tap()
+        XCTAssertTrue(app.staticTexts["Текущая строка. First line[ ]"].waitForExistence(timeout: 5))
+        app.buttons["Вернуть демо"].tap()
+        XCTAssertTrue(app.staticTexts["Синий фонарь"].waitForExistence(timeout: 5))
+    }
+
     func testDemoLaunchesAndRespondsToPause() {
         let app = XCUIApplication()
         app.launch()
