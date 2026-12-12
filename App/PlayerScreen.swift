@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct PlayerScreen: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = PlayerModel()
     @State private var activity = ActivityCard()
@@ -55,6 +57,19 @@ struct PlayerScreen: View {
                 .padding()
                 .frame(maxWidth: 620)
                 .frame(maxWidth: .infinity)
+            }
+            .background {
+                ZStack {
+                    Color(uiColor: .systemBackground)
+                    LinearGradient(colors: [.orange.opacity(colorScheme == .dark ? 0.16 : 0.09), .clear],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    if let cover = model.cover {
+                        AsyncImage(url: cover) { image in
+                            image.resizable().scaledToFill().blur(radius: 80).opacity(0.18)
+                        } placeholder: { Color.clear }
+                    }
+                }
+                .ignoresSafeArea()
             }
             .navigationTitle("LyriTakt")
             .toolbar {
@@ -131,17 +146,33 @@ struct PlayerScreen: View {
         let stale = model.mode == .ynison && (!running || model.remoteAnchor?.isStale(at: time) == true)
         let index = LRC.currentIndex(in: model.lines, at: position + model.offsetMS)
         return VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.title)
-                    .font(.title2.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                if !model.byline.isEmpty {
-                    Text(model.byline).foregroundStyle(.secondary)
+            HStack(spacing: 16) {
+                AsyncImage(url: model.cover) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        ZStack {
+                            LinearGradient(colors: [Color.indigo, Color.purple, Color.orange],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                            Image(systemName: "waveform").font(.largeTitle).foregroundStyle(.white)
+                        }
+                    }
                 }
-                if model.mode == .ynison {
-                    Label(stale ? "Данные устарели" : model.remoteStatus, systemImage: stale ? "clock" : "iphone")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                .frame(width: 76, height: 76)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.title)
+                        .font(.title2.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    if !model.byline.isEmpty {
+                        Text(model.byline).foregroundStyle(.secondary)
+                    }
+                    if model.mode == .ynison {
+                        Label(stale ? "Данные устарели" : model.remoteStatus, systemImage: stale ? "clock" : "iphone")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 
@@ -209,7 +240,14 @@ struct PlayerScreen: View {
                     .accessibilityLabel("Следующая строка. \(lines[upcoming].text)")
             }
         }
+        .id(index)
+        .transition(reduceMotion ? .identity : .asymmetric(
+            insertion: .move(edge: .bottom).combined(with: .opacity),
+            removal: .move(edge: .top).combined(with: .opacity)
+        ))
         .frame(maxWidth: .infinity, minHeight: 140, alignment: .leading)
+        .clipped()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: index)
         .padding(22)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
     }
