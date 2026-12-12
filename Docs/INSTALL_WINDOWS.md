@@ -4,15 +4,18 @@
 
 ## IPA и контрольная сумма
 
-1. Для приёмки v0.9.0 (сборка 13) скачайте только [LyriTakt-CI-passed-ios26](https://github.com/eljke/lyritakt/actions/runs/48994475369/artifacts/16625976022) из [успешного запуска](https://github.com/eljke/lyritakt/actions/runs/48994475369). В ZIP находятся `LyriTakt-unsigned.ipa`, `SHA256SUMS.txt` и `build-manifest.json`. Не используйте промежуточный артефакт unsigned без CI-passed и старый релиз v0.3.0. Срок хранения CI-passed — 30 дней по workflow; требуется вход в GitHub. Контрольная сумма исходной IPA: `422d2013467ff7573b0f07177a97c99ee92cf41fefb0a05c594bc39ba5da7860`.
-2. Откройте PowerShell в распакованной папке и сравните строки хеша без учёта регистра.
+1. Из [предварительного релиза](https://github.com/eljke/lyritakt/releases/tag/v0.10.0-beta.1) скачайте в одну папку `LyriTakt-unsigned.ipa`, `SHA256SUMS.txt` и `build-manifest.json`. Для проверки самого видеовыхода можно начать с [сценария без установки](PARKED_TEST.md).
+2. Откройте PowerShell в папке загрузки и проверьте файлы до подписи.
 
 ```powershell
-(Get-FileHash .\LyriTakt-unsigned.ipa -Algorithm SHA256).Hash
-Get-Content .\SHA256SUMS.txt
+$expected = (Get-Content .\SHA256SUMS.txt -First 1).Split(' ')[0]
+$actual = (Get-FileHash .\LyriTakt-unsigned.ipa -Algorithm SHA256).Hash
+$manifest = Get-Content .\build-manifest.json -Raw | ConvertFrom-Json
+if ($actual -ne $expected -or $manifest.sha256 -ne $actual) { throw "IPA SHA-256 mismatch" }
+if ($manifest.version -ne "0.10.0" -or $manifest.build -ne "14" -or $manifest.syntheticVideoDecoded -ne $true) { throw "Unexpected build" }
 ```
 
-Проверьте также поля version=0.9.0, build=13, commit=e74bff89fa0480da1922bd8bd7520a5ab68af21d, simulatorRuntime=26-2, unsigned=true и physicalCarPlayValidated=false в build-manifest.json. После локальной подписи SHA-256 изменится, это ожидаемо. Сверка нужна именно до подписи. [Единый протокол RC](RC_ACCEPTANCE.md).
+Если есть ошибка, не устанавливайте файл. После локальной подписи SHA-256 изменится. Манифест описывает результаты CI. Внешнее видео и физический CarPlay ещё требуют проверки.
 
 ## AltStore Classic
 
