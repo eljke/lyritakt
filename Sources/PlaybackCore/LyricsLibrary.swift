@@ -4,6 +4,12 @@ public struct LyricsLibrary {
     public struct Entry {
         public let lines: [TimedLine]
         public let offsetMS: Int
+        public let text: String
+    }
+
+    private struct Record: Codable {
+        let text: String
+        let offsetMS: Int
     }
 
     private let directory: URL
@@ -12,9 +18,42 @@ public struct LyricsLibrary {
         self.directory = directory
     }
 
-    public func save(_ text: String, trackID: String, offsetMS: Int) throws {}
+    private func file(_ id: String) throws -> URL {
+        guard (1...40).contains(id.utf8.count), id.allSatisfy({ "0123456789".contains($0) }) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        return directory.appendingPathComponent(id + ".json")
+    }
 
-    public func load(trackID: String) throws -> Entry? { nil }
+    public func save(_ text: String, trackID: String, offsetMS: Int) throws {
+        let url = try file(trackID)
+        guard try LRC.parse(text).contains(where: { !$0.text.isEmpty }), abs(Double(offsetMS)) <= 5000 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var folder = directory
+        var attributes = URLResourceValues()
+        attributes.isExcludedFromBackup = true
+        try folder.setResourceValues(attributes)
+        let data = try JSONEncoder().encode(Record(text: text, offsetMS: offsetMS))
+        #if os(iOS)
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        #else
+        try data.write(to: url, options: .atomic)
+        #endif
+    }
 
-    public func removeAll() throws {}
+    public func load(trackID: String) throws -> Entry? {
+        let url = try file(trackID)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let record = try JSONDecoder().decode(Record.self, from: Data(contentsOf: url))
+        guard (-5000...5000).contains(record.offsetMS) else { throw CocoaError(.fileReadCorruptFile) }
+        return Entry(lines: try LRC.parse(record.text), offsetMS: record.offsetMS, text: record.text)
+    }
+
+    public func removeAll() throws {
+        if FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
+        }
+    }
 }
