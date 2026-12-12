@@ -12,10 +12,10 @@ concurrency:
 
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 18
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Generate project
