@@ -264,6 +264,7 @@ private struct SettingsScreen: View {
     var body: some View {
         NavigationStack {
             Form {
+                NavigationLink("Диагностика") { DiagnosticsScreen(model: model) }
                 Section("Доступ к Яндекс Музыке") {
                     if model.hasToken {
                         Text(model.remoteStatus)
@@ -294,7 +295,7 @@ private struct SettingsScreen: View {
                             }
                         }
                         .disabled(token.isEmpty)
-                        Text("Экспериментальный доступ. Используйте OAuth-токен, выданный для разрешённого подключения к Яндекс Музыке. Пароль здесь не нужен.")
+                        Text("Вход в Яндекс Музыку на iPhone не передаёт сюда токен. Для автоматической синхронизации нужен разрешённый доступ к Ynison. Без токена используйте «Демо → Найти текст».")
                             .font(.footnote)
                     }
                     if !message.isEmpty { Text(message).foregroundStyle(.red) }
