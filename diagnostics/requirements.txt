@@ -1,0 +1,16 @@
+yandex-music[ynison] @ git+https://github.com/MarshalX/yandex-music-api.git@eccf4080a01e114bd50aa37539704d19d2c97306
+betterproto==1.2.5
+certifi==2026.11.20
+charset-normalizer==3.5.3
+grpclib==0.4.9
+h2==4.4.1
+hpack==4.2.0
+hyperframe==6.1.0
+idna==3.22
+multidict==7.2.1
+PySocks==1.7.1
+requests==2.34.2
+stringcase==1.2.0
+typing-extensions==4.16.0
+urllib3==2.8.0
+websockets==17.4
