@@ -1,6 +1,9 @@
 name: iOS build
 
 on:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
     inputs:
       compatibility:
@@ -17,6 +20,7 @@ concurrency:
 
 jobs:
   ios:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/parked-lyrics-activity')
     runs-on: ${{ inputs.compatibility && 'macos-15' || 'xcode-27' }}
     timeout-minutes: 24
     env:
