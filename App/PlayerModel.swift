@@ -37,7 +37,9 @@ final class PlayerModel {
     var cover: URL? { mode == .demo ? previewTrack?.cover : remoteTrack?.cover }
     private var preview: [TimedLine] = []
     var hasPreview: Bool { !preview.isEmpty }
-    private var demoDuration: Int { previewTrack?.recording.durationMS ?? preview.last.map { $0.startMS + 10_000 } ?? 24_000 }
+    private var demoDuration: Int {
+        previewTrack?.recording.durationMS ?? preview.last.map { $0.startMS + 10_000 } ?? 24_000
+    }
     private static let demoLyrics = """
     [00:00.00]Город тихо гасит окна
     [00:04.00]Синий свет скользит по крышам
@@ -81,6 +83,16 @@ final class PlayerModel {
     init() {
         demoAnchor = PlaybackAnchor(positionMS: 0, durationMS: 24_000, isPaused: false, speed: 1, observedAt: clock.now)
         hasToken = (try? TokenVault.read()) != nil
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--ui-long-cues") {
+            try? openPreview("""
+            [00:00.00]Test cue A
+            [00:04.00]Test cue B
+            [01:00.00]Test cue C
+            [01:50.00]Test cue D
+            """)
+        }
+        #endif
     }
 
     var anchor: PlaybackAnchor? { mode == .demo ? demoAnchor : remoteAnchor }

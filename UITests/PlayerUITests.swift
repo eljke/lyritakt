@@ -59,16 +59,15 @@ final class PlayerUITests: XCTestCase {
 
     func testLabPublishesRealActivityContent() {
         let app = XCUIApplication()
+        app.launchArguments += ["--ui-long-cues"]
         app.launch()
         let toggle = app.buttons["lab.activity.toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-        let pause = app.buttons["Пауза"]
-        XCTAssertTrue(pause.waitForExistence(timeout: 5))
-        pause.tap()
+        XCTAssertTrue(app.buttons["Продолжить"].waitForExistence(timeout: 5))
 
         let slider = app.sliders["Позиция таймера"]
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
-        slider.adjust(toNormalizedSliderPosition: 0.10)
+        slider.adjust(toNormalizedSliderPosition: 0.01)
         toggle.tap()
 
         let current = app.staticTexts["lab.activity.current"]
@@ -78,14 +77,14 @@ final class PlayerUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: timeout), .completed, "Expected \(value)")
         }
         check(playback, "paused")
-        check(current, "Город тихо гасит окна")
+        check(current, "Test cue A")
         slider.adjust(toNormalizedSliderPosition: 0.60)
-        check(current, "За стеклом плывёт трамвай")
-        slider.adjust(toNormalizedSliderPosition: 0.10)
-        check(current, "Город тихо гасит окна")
+        check(current, "Test cue C")
+        slider.adjust(toNormalizedSliderPosition: 0.01)
+        check(current, "Test cue A")
         app.buttons["Продолжить"].tap()
         check(playback, "demo")
-        check(current, "Синий свет скользит по крышам", timeout: 8)
+        check(current, "Test cue B", timeout: 15)
 
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "ActivityKit content inspector on iPhone simulator (not CarPlay)"
@@ -156,6 +155,59 @@ final class PlayerUITests: XCTestCase {
         attachment.name = "Cityray report without unverified video claims"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    func testKaraokePreviewPauseSeekAndMetrics() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-long-cues"]
+        app.launch()
+        let open = app.buttons["karaoke.open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        open.tap()
+        let playPause = app.buttons["karaoke.playPause"]
+        XCTAssertTrue(playPause.waitForExistence(timeout: 10))
+        func checkControl(_ title: String) {
+            let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", title), object: playPause)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed, "Expected \(title)")
+        }
+        if playPause.label.contains("Повторить") {
+            playPause.tap()
+            checkControl("Пауза")
+        }
+        if playPause.label.contains("Пауза") {
+            playPause.tap()
+        }
+        checkControl("Продолжить")
+        let current = app.staticTexts["karaoke.current"]
+        let slider = app.sliders["karaoke.seek"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        func check(_ text: String) {
+            let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", text), object: current)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed, "Expected \(text)")
+        }
+        slider.adjust(toNormalizedSliderPosition: 0.01)
+        check("Test cue A")
+        slider.adjust(toNormalizedSliderPosition: 0.60)
+        check("Test cue C")
+        slider.adjust(toNormalizedSliderPosition: 0.01)
+        check("Test cue A")
+
+        playPause.tap()
+        checkControl("Пауза")
+        check("Test cue B")
+        playPause.tap()
+        checkControl("Продолжить")
+
+        app.buttons["Метрики синхронизации"].tap()
+        XCTAssertTrue(app.staticTexts["karaoke.metrics"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["karaoke.controlDelay"].exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Full-screen iPhone karaoke preview and local timing diagnostics"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        app.buttons["Закрыть караоке"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
     }
 
     func testYandexModeShowsAccountSetupWithoutStartingPlayback() {

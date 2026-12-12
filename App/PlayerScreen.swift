@@ -14,6 +14,7 @@ struct PlayerScreen: View {
     @State private var showSettings = false
     @State private var showSearch = false
     @State private var showPreview = false
+    @State private var showKaraoke = false
     @State private var showImporter = false
     @State private var importTrackID: String?
     @State private var errorText: String?
@@ -78,10 +79,17 @@ struct PlayerScreen: View {
             }
             .navigationTitle("LyriTakt")
             .toolbar {
+                Button("Караоке", systemImage: "music.mic") {
+                    showKaraoke = true
+                }
+                .accessibilityIdentifier("karaoke.open")
                 Button("Настройки", systemImage: "gearshape") {
                     showSettings = true
                 }
             }
+        }
+        .fullScreenCover(isPresented: $showKaraoke) {
+            KaraokePreviewScreen(model: model)
         }
         .sheet(isPresented: $showSearch) {
             RecordingSearch(model: model)
