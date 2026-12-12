@@ -74,6 +74,9 @@ struct PlayerScreen: View {
         } message: {
             Text(errorText ?? "")
         }
+        .onChange(of: running) { _, isRunning in
+            if !isRunning { model.suspend() }
+        }
         .task(id: connection) {
             if connection != nil { await model.observe() }
         }
@@ -207,7 +210,12 @@ struct PlayerScreen: View {
                     Button("Сбросить поправку") { model.setOffset(0) }
                 }
             }
-        } else if !model.hasToken {
+        } else if model.hasToken {
+            Button("Подключиться заново", systemImage: "arrow.clockwise") { model.reconnect() }
+            if model.devices.count > 1 {
+                Button("Выбрать iPhone", systemImage: "iphone") { showSettings = true }
+            }
+        } else {
             Button("Настроить подключение", systemImage: "person.crop.circle") { showSettings = true }
                 .buttonStyle(.borderedProminent)
         }

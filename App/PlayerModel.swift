@@ -120,7 +120,14 @@ final class PlayerModel {
         connectionID = UUID()
     }
 
+    func suspend() {
+        guard mode == .ynison else { return }
+        clearTrack(discardImport: false)
+        if hasToken && !terminal { remoteStatus = "Ожидаем свежие данные" }
+    }
+
     func reconnect() {
+        clearTrack(discardImport: false)
         terminal = false
         connectionID = UUID()
     }
@@ -176,7 +183,7 @@ final class PlayerModel {
                 case .unavailable:
                     clearTrack(discardImport: false)
                     attempts += 1
-                    remoteStatus = "Нет связи с Ynison"
+                    remoteStatus = "Нет связи с Ynison. Повторяем подключение"
                     let seconds = min(60.0, pow(2.0, Double(min(attempts, 6)))) + Double.random(in: 0...1)
                     do { try await Task.sleep(for: .seconds(seconds)) }
                     catch { return }
