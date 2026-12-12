@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import PlaybackCore
 
 enum TokenVault {
     enum Failure: Error {
@@ -21,7 +22,8 @@ enum TokenVault {
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw Failure.keychain(status) }
-        guard let data = item as? Data, let token = String(data: data, encoding: .utf8) else {
+        guard let data = item as? Data, let token = String(data: data, encoding: .utf8),
+              YnisonWire.validToken(token) else {
             throw Failure.invalidToken
         }
         return token
@@ -29,8 +31,7 @@ enum TokenVault {
 
     static func save(_ input: String) throws -> String {
         let token = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-")
-        guard (8...4096).contains(token.utf8.count), token.unicodeScalars.allSatisfy(allowed.contains) else {
+        guard YnisonWire.validToken(token) else {
             throw Failure.invalidToken
         }
         let attributes: [String: Any] = [

@@ -13,6 +13,7 @@ public struct LyricsLibrary {
     }
 
     private let directory: URL
+    private static let recordLimit = LRC.byteLimit * 6 + 1024
 
     public init(directory: URL) {
         self.directory = directory
@@ -46,9 +47,16 @@ public struct LyricsLibrary {
     public func load(trackID: String) throws -> Entry? {
         let url = try file(trackID)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let record = try JSONDecoder().decode(Record.self, from: Data(contentsOf: url))
-        guard (-5000...5000).contains(record.offsetMS) else { throw CocoaError(.fileReadCorruptFile) }
-        return Entry(lines: try LRC.parse(record.text), offsetMS: record.offsetMS, text: record.text)
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: Self.recordLimit + 1) ?? Data()
+        guard data.count <= Self.recordLimit else { throw CocoaError(.fileReadCorruptFile) }
+        let record = try JSONDecoder().decode(Record.self, from: data)
+        let lines = try LRC.parse(record.text)
+        guard (-5000...5000).contains(record.offsetMS), lines.contains(where: { !$0.text.isEmpty }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return Entry(lines: lines, offsetMS: record.offsetMS, text: record.text)
     }
 
     public func removeAll() throws {

@@ -2,7 +2,7 @@ name: iOS build
 
 on:
   pull_request:
-    branches: [master, experiment/parked-lyrics-activity, experiment/background-sync, experiment/cityray-display, experiment/karaoke-preview]
+    branches: [master, experiment/parked-lyrics-activity, experiment/background-sync, experiment/cityray-display, experiment/karaoke-preview, experiment/sync-refinement]
     types: [opened, synchronize, reopened]
   workflow_dispatch:
     inputs:
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   ios:
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'experiment/parked-lyrics-activity' || github.head_ref == 'experiment/background-sync' || github.head_ref == 'experiment/cityray-display' || github.head_ref == 'experiment/karaoke-preview' || github.head_ref == 'experiment/sync-refinement'))
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'experiment/parked-lyrics-activity' || github.head_ref == 'experiment/background-sync' || github.head_ref == 'experiment/cityray-display' || github.head_ref == 'experiment/karaoke-preview' || github.head_ref == 'experiment/sync-refinement' || github.head_ref == 'experiment/release-candidate'))
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +33,8 @@ jobs:
       PHONE_MODEL: ${{ matrix.compatibility && 'iPhone 17 Pro Max' || 'iPhone 18 Pro Max' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - name: Generate project
         shell: bash
         run: |
@@ -86,6 +88,10 @@ jobs:
             -derivedDataPath build/DerivedData -resultBundlePath build/Tests.xcresult \
             -test-timeouts-enabled YES -maximum-test-execution-time-allowance 150 \
             CODE_SIGNING_ALLOWED=NO test | tee build/logs/test.txt
+      - name: Record CI provenance
+        shell: bash
+        run: |
+          python3 scripts/write_build_manifest.py dist/LyriTakt-unsigned.ipa dist/build-manifest.json
       - name: Upload CI-passed diagnostic IPA
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

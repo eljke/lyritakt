@@ -16,7 +16,7 @@ struct LyricsActivityWidget: Widget {
                 Image(systemName: icon(context))
                     .accessibilityLabel(status(context))
             } compactTrailing: {
-                Text(context.isStale ? "Пауза связи" : context.state.title)
+                Text(context.isStale || context.state.playback == .disconnected ? "Пауза связи" : context.state.title)
                     .lineLimit(1)
             } minimal: {
                 Image(systemName: icon(context))

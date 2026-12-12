@@ -45,8 +45,10 @@ struct PlayerScreen: View {
                         LabActivityInspector(enabled: $cardEnabled)
                     }
 
-                    TimelineView(.periodic(from: .now, by: 0.2)) { _ in
-                        playback(at: model.clock.now)
+                    if !showKaraoke {
+                        TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                            playback(at: model.clock.now)
+                        }
                     }
 
                     if model.mode == .ynison {
@@ -187,7 +189,8 @@ struct PlayerScreen: View {
     private func playback(at time: ContinuousClock.Instant) -> some View {
         let position = model.position(at: time)
         let stale = model.mode == .ynison && (!running || model.remoteAnchor?.isStale(at: time) == true)
-        let index = LRC.currentIndex(in: model.lines, at: position + model.offsetMS)
+        let frame = KaraokeFrame.make(lines: model.lines, anchor: model.anchor, offsetMS: model.offsetMS,
+                                      at: time, freshness: model.mode == .demo ? .seconds(86_400) : .seconds(45))
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 16) {
                 AsyncImage(url: model.cover) { phase in
@@ -238,7 +241,11 @@ struct PlayerScreen: View {
                     ProgressView(value: Double(position), total: Double(anchor.durationMS))
                         .accessibilityLabel("Позиция воспроизведения")
                 }
-                if !model.lines.isEmpty { lyricCard(index: index) }
+                if frame.phase == .finished {
+                    Text("Трек завершён").foregroundStyle(.secondary)
+                } else if frame.phase != .disconnected && frame.phase != .noLyrics {
+                    lyricCard(index: frame.index)
+                }
                 if model.mode == .demo && model.hasPreview {
                     Text("Запустите таймер вместе с треком. Ползунком можно подстроить позицию.")
                         .font(.footnote)

@@ -346,8 +346,9 @@ final class PlayerModel {
 
     func activityState(forceStale: Bool) -> PlayerActivity.ContentState {
         let now = clock.now
-        guard !forceStale, let anchor,
-              mode == .demo || (track != nil && !anchor.isStale(at: now)) else {
+        guard !forceStale, let anchor, anchor.isValid,
+              mode == .demo || (track != nil && !anchor.isStale(at: now)),
+              position(at: now) < anchor.durationMS else {
             return .init(title: "", artist: "", playback: .disconnected)
         }
         var state = PlayerActivity.ContentState(

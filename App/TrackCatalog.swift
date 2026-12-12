@@ -22,7 +22,8 @@ final class TrackCatalog {
     }
 
     private let session: URLSession
-    private var nextLookup = Date.distantPast
+    private let clock = ContinuousClock()
+    private var nextLookup: ContinuousClock.Instant?
 
     init() {
         let config = URLSessionConfiguration.ephemeral
@@ -72,8 +73,8 @@ final class TrackCatalog {
 
     func lines(for song: Recording) async throws -> [TimedLine] {
         guard let request = song.request else { throw Failure.incomplete }
-        guard nextLookup <= Date() else { throw Failure.limited }
-        nextLookup = Date().addingTimeInterval(1)
+        if let nextLookup, clock.now < nextLookup { throw Failure.limited }
+        nextLookup = clock.now.advanced(by: .seconds(1))
         let data = try await fetch(request, missing: .missing)
         try Task.checkCancellation()
         let lines = try song.lyrics(from: data)
@@ -82,16 +83,33 @@ final class TrackCatalog {
     }
 
     private func fetch(_ request: URLRequest, missing: Failure) async throws -> Data {
-        let (data, response) = try await session.data(for: request)
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw Failure.unavailable }
         switch http.statusCode {
-        case 200 where data.count <= 2_097_152: return data
+        case 200:
+            return try await Self.collect(bytes, expected: response.expectedContentLength)
         case 404: throw missing
         case 429:
-            let seconds = Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60
-            nextLookup = Date().addingTimeInterval(max(60, seconds))
+            let value = Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60
+            let seconds = value.isFinite ? max(60, min(value, 86_400)) : 60
+            nextLookup = clock.now.advanced(by: .seconds(seconds))
             throw Failure.limited
         default: throw Failure.unavailable
         }
+    }
+
+    private nonisolated static func collect(_ bytes: URLSession.AsyncBytes, expected: Int64) async throws -> Data {
+        let limit = 2_097_152
+        guard expected <= Int64(limit) else { throw Failure.unavailable }
+        var data = Data()
+        data.reserveCapacity(expected > 0 ? Int(expected) : 4096)
+        for try await byte in bytes {
+            guard data.count < limit else { throw Failure.unavailable }
+            data.append(byte)
+            if data.count.isMultiple(of: 4096) { try Task.checkCancellation() }
+        }
+        try Task.checkCancellation()
+        return data
     }
 }
