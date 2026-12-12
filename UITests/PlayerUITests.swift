@@ -158,6 +158,46 @@ final class PlayerUITests: XCTestCase {
         add(attachment)
     }
 
+    func testKaraokePreviewPauseSeekAndMetrics() {
+        let app = XCUIApplication()
+        app.launch()
+        let open = app.buttons["karaoke.open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        open.tap()
+        let playPause = app.buttons["karaoke.playPause"]
+        XCTAssertTrue(playPause.waitForExistence(timeout: 10))
+        if playPause.label.contains("Повторить") {
+            playPause.tap()
+        }
+        if playPause.label.contains("Пауза") {
+            playPause.tap()
+        }
+        let current = app.staticTexts["karaoke.current"]
+        let slider = app.sliders["karaoke.seek"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        func check(_ text: String) {
+            let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", text), object: current)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed, "Expected \(text)")
+        }
+        slider.adjust(toNormalizedSliderPosition: 0.10)
+        check("Город тихо гасит окна")
+        slider.adjust(toNormalizedSliderPosition: 0.60)
+        check("За стеклом плывёт трамвай")
+        slider.adjust(toNormalizedSliderPosition: 0.10)
+        check("Город тихо гасит окна")
+
+        app.buttons["Метрики синхронизации"].tap()
+        XCTAssertTrue(app.staticTexts["karaoke.metrics"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["karaoke.controlDelay"].exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Full-screen iPhone karaoke preview and local timing diagnostics"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        app.buttons["Закрыть караоке"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+    }
+
     func testYandexModeShowsAccountSetupWithoutStartingPlayback() {
         let app = XCUIApplication()
         app.launch()
