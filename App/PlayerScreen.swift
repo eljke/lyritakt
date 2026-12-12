@@ -10,6 +10,7 @@ struct PlayerScreen: View {
     @State private var activity = ActivityCard()
     @State private var cardEnabled = false
     @State private var showSettings = false
+    @State private var showPreview = false
     @State private var showImporter = false
     @State private var importTrackID: String?
     @State private var errorText: String?
@@ -38,6 +39,14 @@ struct PlayerScreen: View {
 
                     if model.mode == .ynison {
                         sourceActions
+                    } else {
+                        HStack {
+                            Button("Свой LRC", systemImage: "doc.text") { showPreview = true }
+                            Spacer()
+                            if model.hasPreview {
+                                Button("Вернуть демо") { model.closePreview() }
+                            }
+                        }
                     }
                 }
                 .padding()
@@ -50,6 +59,9 @@ struct PlayerScreen: View {
                     showSettings = true
                 }
             }
+        }
+        .sheet(isPresented: $showPreview) {
+            PreviewEditor(model: model)
         }
         .sheet(isPresented: $showSettings) {
             SettingsScreen(model: model, cardEnabled: $cardEnabled)
@@ -133,7 +145,10 @@ struct PlayerScreen: View {
                         get: { Double(position) },
                         set: { model.setDemo(position: Int($0), paused: anchor.isPaused) }
                     ), in: 0...Double(anchor.durationMS))
-                    .accessibilityLabel("Позиция в демонстрации")
+                    .accessibilityLabel("Позиция таймера")
+                    Text(Duration.milliseconds(position).formatted(.time(pattern: .minuteSecond)))
+                        .monospacedDigit()
+                        .font(.caption)
                     ViewThatFits(in: .horizontal) {
                         HStack { demoControls(position: position, paused: anchor.isPaused) }
                         VStack(alignment: .leading) { demoControls(position: position, paused: anchor.isPaused) }
@@ -144,14 +159,20 @@ struct PlayerScreen: View {
                         .accessibilityLabel("Позиция воспроизведения")
                 }
                 if !model.lines.isEmpty { lyricCard(index: index) }
+                if model.mode == .demo && model.hasPreview {
+                    Text("Запустите таймер вместе с треком. Ползунком можно подстроить позицию.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
 
     @ViewBuilder
     private func demoControls(position: Int, paused: Bool) -> some View {
-        Button(paused ? "Продолжить" : "Пауза", systemImage: paused ? "play.fill" : "pause.fill") {
-            model.setDemo(position: position, paused: !paused)
+        let ended = position >= model.demoAnchor.durationMS
+        Button(ended ? "Повторить" : (paused ? "Продолжить" : "Пауза"), systemImage: paused || ended ? "play.fill" : "pause.fill") {
+            model.setDemo(position: ended ? 0 : position, paused: ended ? false : !paused)
         }
         Button("С начала", systemImage: "arrow.counterclockwise") {
             model.setDemo(position: 0, paused: false)

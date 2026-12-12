@@ -19,7 +19,9 @@ final class PlayerModel {
         }
     }
 
-    private static let demoDuration = 24_000
+    private var preview: [TimedLine] = []
+    var hasPreview: Bool { !preview.isEmpty }
+    private var demoDuration: Int { preview.last.map { $0.startMS + 10_000 } ?? 24_000 }
     private static let demoLyrics = """
     [00:00.00]Город тихо гасит окна
     [00:04.00]Синий свет скользит по крышам
@@ -61,24 +63,36 @@ final class PlayerModel {
     private var terminal = false
 
     init() {
-        demoAnchor = PlaybackAnchor(positionMS: 0, durationMS: Self.demoDuration, isPaused: false, speed: 1, observedAt: clock.now)
+        demoAnchor = PlaybackAnchor(positionMS: 0, durationMS: 24_000, isPaused: false, speed: 1, observedAt: clock.now)
         hasToken = (try? TokenVault.read()) != nil
     }
 
     var anchor: PlaybackAnchor? { mode == .demo ? demoAnchor : remoteAnchor }
-    var lines: [TimedLine] { mode == .demo ? demoLines : importedLines }
-    var title: String { mode == .demo ? "Синий фонарь" : track?.title.nonEmpty ?? "Ожидание трека" }
-    var byline: String { mode == .demo ? "Синтетический текст" : artist }
+    var lines: [TimedLine] { mode == .demo ? (hasPreview ? preview : demoLines) : importedLines }
+    var title: String { mode == .demo ? (hasPreview ? "Мой текст" : "Синий фонарь") : track?.title.nonEmpty ?? "Ожидание трека" }
+    var byline: String { mode == .demo ? (hasPreview ? "Ручной таймер" : "Синтетический текст") : artist }
 
     func position(at time: ContinuousClock.Instant) -> Int {
-        let value = mode == .demo
+        mode == .demo
             ? demoAnchor.position(at: time, freshness: .seconds(86_400))
             : remoteAnchor?.position(at: time) ?? 0
-        return mode == .demo && !demoAnchor.isPaused && value == Self.demoDuration ? Self.demoDuration : value
+
+    }
+
+    func openPreview(_ text: String) throws {
+        let parsed = try LRC.parse(text)
+        guard parsed.contains(where: { !$0.text.isEmpty }) else { throw ImportFailure.noTimestamps }
+        preview = parsed
+        setDemo(position: 0, paused: true)
+    }
+
+    func closePreview() {
+        preview = []
+        setDemo(position: 0, paused: false)
     }
 
     func setDemo(position: Int, paused: Bool) {
-        demoAnchor = PlaybackAnchor(positionMS: min(max(0, position), Self.demoDuration), durationMS: Self.demoDuration,
+        demoAnchor = PlaybackAnchor(positionMS: min(max(0, position), demoDuration), durationMS: demoDuration,
                                     isPaused: paused, speed: 1, observedAt: clock.now)
     }
 
@@ -205,8 +219,7 @@ final class PlayerModel {
         }
     }
 
-    func importLyrics(from url: URL, for trackID: String) throws {
-        guard track?.id == trackID else { throw ImportFailure.changedTrack }
+    static func readLyrics(from url: URL) throws -> String {
         let granted = url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
         let file = try FileHandle(forReadingFrom: url)
@@ -215,6 +228,12 @@ final class PlayerModel {
         guard data.count <= LRC.byteLimit, let text = String(data: data, encoding: .utf8) else {
             throw ImportFailure.invalidFile
         }
+        return text
+    }
+
+    func importLyrics(from url: URL, for trackID: String) throws {
+        guard track?.id == trackID else { throw ImportFailure.changedTrack }
+        let text = try Self.readLyrics(from: url)
         let parsed = try LRC.parse(text)
         guard parsed.contains(where: { !$0.text.isEmpty }) else { throw ImportFailure.noTimestamps }
         importedTrackID = trackID
@@ -233,7 +252,7 @@ final class PlayerModel {
             return .init(title: "", artist: "", playback: .disconnected)
         }
         if mode == .demo {
-            return .init(title: "Синий фонарь", artist: "", playback: .demo)
+            return .init(title: title, artist: "", playback: .demo)
         }
         guard let track, let anchor, !anchor.isStale(at: clock.now) else {
             return .init(title: "", artist: "", playback: .disconnected)
