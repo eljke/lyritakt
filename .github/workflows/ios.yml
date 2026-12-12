@@ -88,7 +88,26 @@ jobs:
             -derivedDataPath build/DerivedData -resultBundlePath build/Tests.xcresult \
             -test-timeouts-enabled YES -maximum-test-execution-time-allowance 150 \
             CODE_SIGNING_ALLOWED=NO test | tee build/logs/test.txt
+      - name: Decode synthetic karaoke video and verify cue times
+        if: always() && hashFiles('build/Tests.xcresult/Info.plist') != ''
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          udid="$(cat build/logs/simulator.txt)"
+          bundle=net.eljke.yandexlyrics
+          xcrun simctl install "$udid" build/DerivedData/Build/Products/Debug-iphonesimulator/YandexLyrics.app
+          folder="$(xcrun simctl get_app_container "$udid" "$bundle" data)"
+          proof="$folder/Documents/synthetic-cues.mp4"
+          test ! -f "$proof"
+          xcrun simctl launch --terminate-running-process "$udid" "$bundle" --render-demo-video
+          for i in {1..90}; do
+            if [[ -s "$proof" ]]; then break; fi
+            sleep 1
+          done
+          cp "$proof" build/logs/synthetic-cues.mp4
+          xcrun swift scripts/verify_movie.swift build/logs/synthetic-cues.mp4 | tee build/logs/video.txt
       - name: Probe CarPlay test environment
+        if: always() && hashFiles('build/Tests.xcresult/Info.plist') != ''
         timeout-minutes: 5
         shell: bash
         run: |
