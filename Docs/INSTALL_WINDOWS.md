@@ -4,13 +4,15 @@
 
 ## IPA и контрольная сумма
 
-1. Скачайте IPA и SHA256SUMS.txt из [GitHub Releases](https://github.com/eljke/lyritakt/releases). Если используете [GitHub Actions](https://github.com/eljke/lyritakt/actions/workflows/ios.yml), откройте успешный запуск и скачайте артефакт **LyriTakt-unsigned**. Внутри ZIP находятся `LyriTakt-unsigned.ipa` и `SHA256SUMS.txt`. Срок хранения — 14 дней. Для скачивания артефакта Actions войдите в GitHub.
+1. Для приёмки v0.9.0 (сборка 13) скачайте только [LyriTakt-CI-passed-ios26](https://github.com/eljke/lyritakt/actions/runs/48994475369/artifacts/16625976022) из [успешного запуска](https://github.com/eljke/lyritakt/actions/runs/48994475369). В ZIP находятся `LyriTakt-unsigned.ipa`, `SHA256SUMS.txt` и `build-manifest.json`. Не используйте промежуточный артефакт unsigned без CI-passed и старый релиз v0.3.0. Срок хранения CI-passed — 30 дней по workflow; требуется вход в GitHub. Контрольная сумма исходной IPA: `422d2013467ff7573b0f07177a97c99ee92cf41fefb0a05c594bc39ba5da7860`.
 2. Откройте PowerShell в распакованной папке и сравните строки хеша без учёта регистра.
 
 ```powershell
 (Get-FileHash .\LyriTakt-unsigned.ipa -Algorithm SHA256).Hash
 Get-Content .\SHA256SUMS.txt
 ```
+
+Проверьте также поля version=0.9.0, build=13, commit=e74bff89fa0480da1922bd8bd7520a5ab68af21d, simulatorRuntime=26-2, unsigned=true и physicalCarPlayValidated=false в build-manifest.json. После локальной подписи SHA-256 изменится, это ожидаемо. Сверка нужна именно до подписи. [Единый протокол RC](RC_ACCEPTANCE.md).
 
 ## AltStore Classic
 
