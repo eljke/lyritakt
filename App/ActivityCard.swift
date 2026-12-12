@@ -8,8 +8,9 @@ final class ActivityCard {
     private var lastUpdated = Date.distantPast
     private let log = Logger(subsystem: "net.eljke.yandexlyrics", category: "LyricActivity")
 
-    func publish(_ proposed: PlayerActivity.ContentState, start: Bool) async throws {
-        guard !Task.isCancelled else { return }
+    @discardableResult
+    func publish(_ proposed: PlayerActivity.ContentState, start: Bool) async throws -> Bool {
+        guard !Task.isCancelled else { return false }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw Failure.disabled }
         var state = proposed
         if !PlayerActivity.labLyricsEnabled { state.lyrics = nil }
@@ -23,7 +24,7 @@ final class ActivityCard {
         if let activity = Activity<PlayerActivity>.activities.first(where: {
             $0.activityState != .ended && $0.activityState != .dismissed
         }) {
-            guard lastState != state || now.timeIntervalSince(lastUpdated) >= (lab ? 4 : 20) else { return }
+            guard lastState != state || now.timeIntervalSince(lastUpdated) >= (lab ? 4 : 20) else { return false }
             lastState = state
             lastUpdated = now
             await activity.update(content, alertConfiguration: nil)
@@ -31,8 +32,9 @@ final class ActivityCard {
             _ = try Activity<PlayerActivity>.request(attributes: PlayerActivity(), content: content, pushType: nil)
             lastState = state
             lastUpdated = now
-        } else { return }
+        } else { return false }
         log.info("Submitted state=\(state.playback.rawValue, privacy: .public) index=\(state.lyrics?.index ?? -1, privacy: .public)")
+        return true
     }
 
     func stop() async {

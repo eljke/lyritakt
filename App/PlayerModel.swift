@@ -20,6 +20,7 @@ final class PlayerModel {
     }
 
     let catalog = TrackCatalog()
+    let motionProbe = MotionProbe()
     private var previewTrack: CatalogTrack?
     private var remoteTrack: CatalogTrack?
     private var onlineLines: [TimedLine] = []
@@ -358,6 +359,7 @@ final class PlayerModel {
         activeSourceID = chosenID
         track = nextTrack
         remoteAnchor = anchor
+        motionProbe.recordRemoteFrame()
         remoteStatus = anchor.isPaused ? "Пауза на iPhone" : "Воспроизведение с iPhone"
     }
 
