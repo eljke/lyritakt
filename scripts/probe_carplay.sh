@@ -84,6 +84,7 @@ error "No CarPlay window"
 APPLESCRIPT
 ); then
     echo "Target: $bounds"
+    verified_bounds=$bounds
     "$RUNNER_TEMP/dashboard" tap $bounds
     sleep 3
     capture tap
@@ -96,4 +97,9 @@ for i in 1 2 3 4 5; do
     capture "$i"
 done
 xcrun simctl io "$udid" screenshot build/logs/phone-later.png
+if [[ -n "${verified_bounds:-}" ]]; then
+    "$RUNNER_TEMP/dashboard" control $verified_bounds
+    sleep 3
+    capture control
+fi
 echo "REVIEW: inspect external screenshots for Dashboard and visible cue transitions"

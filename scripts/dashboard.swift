@@ -15,11 +15,12 @@ func mouse(_ kind: CGEventType, _ x: Double, _ y: Double) {
     Thread.sleep(forTimeInterval: 0.02)
 }
 
-if args[1] == "tap" {
-    mouse(.mouseMoved, 53, 427)
-    mouse(.leftMouseDown, 53, 427)
+if args[1] == "tap" || args[1] == "control" {
+    let (x, y) = args[1] == "tap" ? (53.0, 427.0) : (642.0, 92.0)
+    mouse(.mouseMoved, x, y)
+    mouse(.leftMouseDown, x, y)
     Thread.sleep(forTimeInterval: 0.1)
-    mouse(.leftMouseUp, 53, 427)
+    mouse(.leftMouseUp, x, y)
 } else {
     mouse(.mouseMoved, 175, 340)
     mouse(.leftMouseDown, 175, 340)
