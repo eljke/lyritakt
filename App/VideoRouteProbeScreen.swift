@@ -10,6 +10,7 @@ struct VideoRouteProbeScreen: View {
     @State private var player: AVPlayer?
     @State private var movieURL: URL?
     @State private var message = "Готовим тестовый ролик…"
+    @State private var externalSeen = false
 
     var body: some View {
         ScrollView {
@@ -22,6 +23,7 @@ struct VideoRouteProbeScreen: View {
                         .aspectRatio(16.0 / 9.0, contentMode: .fit)
                     HStack {
                         Button("Воспроизвести") {
+                            externalSeen = player.isExternalPlaybackActive
                             player.seek(to: .zero)
                             player.play()
                         }
@@ -35,11 +37,21 @@ struct VideoRouteProbeScreen: View {
                     TimelineView(.periodic(from: .now, by: 0.5)) { _ in
                         VStack(alignment: .leading) {
                             LabeledContent("Внешнее видео", value: player.isExternalPlaybackActive ? "Активно" : "Нет")
+                                .onChange(of: player.isExternalPlaybackActive) { _, active in
+                                    if active { externalSeen = true }
+                                    else if externalSeen { player.pause() }
+                                }
+                            LabeledContent("Внешний вывод замечен", value: externalSeen ? "Да" : "Нет")
                             let seconds = player.currentTime().seconds
                             LabeledContent("Позиция", value: seconds.isFinite ? String(format: "%.1f с", seconds) : "—")
                         }
                     }
-                    Text("Выберите автомобиль, только если он есть в системном списке видеоустройств. Сравните смену цветов на экране машины и iPhone. Звуковое подключение CarPlay само по себе не подтверждает поддержку видео.")
+                    if let movieURL {
+                        ShareLink(item: movieURL) {
+                            Label("Сохранить нейтральный MP4", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    Text("Выберите автомобиль, только если он есть в системном списке видеоустройств. Сравните смену цветов на экране машины и iPhone. Звуковое подключение CarPlay само по себе не подтверждает поддержку видео. MP4 можно отдельно проверить в штатном видеоплеере ГУ, если он предусмотрен. Это не синхронизация с Яндекс Музыкой.")
                         .font(.footnote)
                 } else {
                     Text(message)

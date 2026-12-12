@@ -133,6 +133,31 @@ final class PlayerUITests: XCTestCase {
         add(attachment)
     }
 
+    func testCityrayReportDoesNotAssumeVideoSupport() {
+        let app = XCUIApplication()
+        app.launch()
+        app.buttons["Настройки"].tap()
+        app.buttons["Диагностика"].tap()
+        let link = app.descendants(matching: .any)["cityray.open"].firstMatch
+        for _ in 0..<3 {
+            if link.exists && link.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        link.tap()
+        let finding = app.staticTexts["cityray.finding"]
+        for _ in 0..<5 {
+            if finding.exists && finding.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(finding.waitForExistence(timeout: 10))
+        XCTAssertEqual(finding.label, "Видеовыход не проверен")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Cityray report without unverified video claims"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testYandexModeShowsAccountSetupWithoutStartingPlayback() {
         let app = XCUIApplication()
         app.launch()

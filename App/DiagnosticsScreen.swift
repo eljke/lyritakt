@@ -33,6 +33,8 @@ struct DiagnosticsScreen: View {
             }
             Section("Проверка автомобильного дисплея") {
                 NavigationLink("Проверка видеовыхода") { VideoRouteProbeScreen() }
+                NavigationLink("Отчёт Cityray") { CityrayDisplayReport() }
+                    .accessibilityIdentifier("cityray.open")
                 Text("Штатный AirPlay Video. Проверка на стоянке, отдельно от музыки. Наличие маршрута не подтверждает положение P.")
                     .font(.footnote)
             }
