@@ -59,16 +59,15 @@ final class PlayerUITests: XCTestCase {
 
     func testLabPublishesRealActivityContent() {
         let app = XCUIApplication()
+        app.launchArguments += ["--ui-long-cues"]
         app.launch()
         let toggle = app.buttons["lab.activity.toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-        let pause = app.buttons["Пауза"]
-        XCTAssertTrue(pause.waitForExistence(timeout: 5))
-        pause.tap()
+        XCTAssertTrue(app.buttons["Продолжить"].waitForExistence(timeout: 5))
 
         let slider = app.sliders["Позиция таймера"]
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
-        slider.adjust(toNormalizedSliderPosition: 0.10)
+        slider.adjust(toNormalizedSliderPosition: 0.01)
         toggle.tap()
 
         let current = app.staticTexts["lab.activity.current"]
@@ -78,14 +77,14 @@ final class PlayerUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: timeout), .completed, "Expected \(value)")
         }
         check(playback, "paused")
-        check(current, "Город тихо гасит окна")
+        check(current, "Test cue A")
         slider.adjust(toNormalizedSliderPosition: 0.60)
-        check(current, "За стеклом плывёт трамвай")
-        slider.adjust(toNormalizedSliderPosition: 0.10)
-        check(current, "Город тихо гасит окна")
+        check(current, "Test cue C")
+        slider.adjust(toNormalizedSliderPosition: 0.01)
+        check(current, "Test cue A")
         app.buttons["Продолжить"].tap()
         check(playback, "demo")
-        check(current, "Синий свет скользит по крышам", timeout: 8)
+        check(current, "Test cue B", timeout: 15)
 
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "ActivityKit content inspector on iPhone simulator (not CarPlay)"
@@ -160,6 +159,7 @@ final class PlayerUITests: XCTestCase {
 
     func testKaraokePreviewPauseSeekAndMetrics() {
         let app = XCUIApplication()
+        app.launchArguments += ["--ui-long-cues"]
         app.launch()
         let open = app.buttons["karaoke.open"]
         XCTAssertTrue(open.waitForExistence(timeout: 10))
@@ -185,16 +185,16 @@ final class PlayerUITests: XCTestCase {
             let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", text), object: current)
             XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed, "Expected \(text)")
         }
-        slider.adjust(toNormalizedSliderPosition: 0.10)
-        check("Город тихо гасит окна")
+        slider.adjust(toNormalizedSliderPosition: 0.01)
+        check("Test cue A")
         slider.adjust(toNormalizedSliderPosition: 0.60)
-        check("За стеклом плывёт трамвай")
-        slider.adjust(toNormalizedSliderPosition: 0.10)
-        check("Город тихо гасит окна")
+        check("Test cue C")
+        slider.adjust(toNormalizedSliderPosition: 0.01)
+        check("Test cue A")
 
         playPause.tap()
         checkControl("Пауза")
-        check("Синий свет скользит по крышам")
+        check("Test cue B")
         playPause.tap()
         checkControl("Продолжить")
 
