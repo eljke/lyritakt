@@ -21,6 +21,22 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Синий фонарь"].waitForExistence(timeout: 5))
     }
 
+    func testSearchAndDiagnosticsNeedNoAccount() {
+        let app = XCUIApplication()
+        app.launch()
+        let search = app.buttons["Найти текст"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        let lookup = app.buttons["Найти в LRCLIB"]
+        XCTAssertTrue(lookup.waitForExistence(timeout: 5))
+        XCTAssertFalse(lookup.isEnabled)
+        app.buttons["Закрыть"].tap()
+        app.buttons["Настройки"].tap()
+        XCTAssertTrue(app.buttons["Диагностика"].waitForExistence(timeout: 5))
+        app.buttons["Диагностика"].tap()
+        XCTAssertTrue(app.staticTexts["Ynison"].waitForExistence(timeout: 5))
+    }
+
     func testDemoLaunchesAndRespondsToPause() {
         let app = XCUIApplication()
         app.launch()
