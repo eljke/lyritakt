@@ -52,6 +52,9 @@ final class PlayerModel {
     private let service = YnisonService()
     private let registrationID = UUID().uuidString.lowercased()
     private let demoLines = (try? LRC.parse(PlayerModel.demoLyrics)) ?? []
+    private let library = LyricsLibrary(directory: URL.applicationSupportDirectory.appendingPathComponent("LocalLyrics"))
+    private var importedText = ""
+    var libraryMessage = ""
     private var importedLines: [TimedLine] = []
     private var networkNotBefore: ContinuousClock.Instant?
     private var activeSourceID: String?
@@ -81,6 +84,21 @@ final class PlayerModel {
 
     func setOffset(_ value: Int) {
         offsetMS = max(-5000, min(5000, value))
+        if let id = importedTrackID { saveLyrics(for: id) }
+    }
+
+    private func saveLyrics(for id: String) {
+        do {
+            try library.save(importedText, trackID: id, offsetMS: offsetMS)
+            libraryMessage = ""
+        } catch {
+            libraryMessage = "Изменения доступны только до смены трека. Не удалось сохранить LRC на iPhone"
+        }
+    }
+
+    func eraseLibrary() throws {
+        try library.removeAll()
+        discardLyrics()
     }
 
     func saveToken(_ input: String) throws {
@@ -194,7 +212,9 @@ final class PlayerModel {
         guard parsed.contains(where: { !$0.text.isEmpty }) else { throw ImportFailure.noTimestamps }
         importedTrackID = trackID
         importedLines = parsed
+        importedText = text
         offsetMS = 0
+        saveLyrics(for: trackID)
     }
 
     enum ImportFailure: Error {
@@ -240,7 +260,19 @@ final class PlayerModel {
         }
         if track?.id != nextTrack.id || activeSourceID != chosenID {
             artist = ""
-            if importedTrackID != nextTrack.id { discardLyrics() }
+            if importedTrackID != nextTrack.id {
+                discardLyrics()
+                do {
+                    if let saved = try library.load(trackID: nextTrack.id) {
+                        importedTrackID = nextTrack.id
+                        importedLines = saved.lines
+                        importedText = saved.text
+                        offsetMS = saved.offsetMS
+                    }
+                } catch {
+                    libraryMessage = "Не удалось открыть сохранённый LRC"
+                }
+            }
         }
         activeSourceID = chosenID
         track = nextTrack
@@ -257,6 +289,8 @@ final class PlayerModel {
     }
 
     private func discardLyrics() {
+        libraryMessage = ""
+        importedText = ""
         importedTrackID = nil
         importedLines = []
         offsetMS = 0

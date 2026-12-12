@@ -192,8 +192,11 @@ struct PlayerScreen: View {
                 showImporter = true
             }
             .buttonStyle(.borderedProminent)
+            if !model.libraryMessage.isEmpty {
+                Text(model.libraryMessage).font(.footnote)
+            }
             if model.importedTrackID != track.id {
-                Text("Выберите LRC именно для этой записи. Текст будет доступен на iPhone.")
+                Text("Выберите LRC именно для этой записи. Текст и поправка сохранятся на iPhone для следующих прослушиваний.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
@@ -216,6 +219,7 @@ private struct SettingsScreen: View {
     @Environment(\.dismiss) private var dismiss
     let model: PlayerModel
     @Binding var cardEnabled: Bool
+    @State private var confirmErase = false
     @State private var token = ""
     @State private var message = ""
 
@@ -269,6 +273,18 @@ private struct SettingsScreen: View {
                             }
                         }
                     }
+                }
+                Section("Библиотека LRC") {
+                    Text("Привязанные к трекам файлы остаются на iPhone после выхода из аккаунта.")
+                        .font(.footnote)
+                    Button("Очистить библиотеку", role: .destructive) { confirmErase = true }
+                        .confirmationDialog("Удалить все сохранённые тексты и поправки?", isPresented: $confirmErase) {
+                            Button("Удалить всё", role: .destructive) {
+                                do { try model.eraseLibrary() }
+                                catch { message = "Не удалось очистить библиотеку" }
+                            }
+                            Button("Отмена", role: .cancel) {}
+                        }
                 }
                 Section("Карточка CarPlay") {
                     Toggle("Включить Live Activity", isOn: $cardEnabled)
