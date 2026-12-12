@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct YandexLyricsApp: App {
+struct LyriTaktApp: App {
     var body: some Scene {
         WindowGroup {
             PlayerScreen()

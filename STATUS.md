@@ -17,10 +17,10 @@
 - Исходный commit `df28d6cd0e0c705bf8918a83892058a2fa671a07`. Дополнительные документы зафиксированы после этой сборки.
 - Симулятор iOS 26.2 на arm64. 4 теста LRC, 6 тестов протокола и времени, 2 UI-теста. Источник Apple CarPlay и живой аккаунт Яндекса в симуляторных тестах не использовались.
 - Название в CI — `YandexLyrics-unsigned.ipa`. SHA-256 `d6a712f318e4cc623daf9f2db2f333c4c714864d258b21110df2a2eb727fdf15`.
-- [Успешный запуск CI](https://github.com/eljke/yandex-lyrics-carplay-cityray/actions/runs/48967187127) · [IPA и SHA-256 в CI](https://github.com/eljke/yandex-lyrics-carplay-cityray/actions/runs/48967187127/artifacts/16613916761) · [Журналы и xcresult](https://github.com/eljke/yandex-lyrics-carplay-cityray/actions/runs/48967187127/artifacts/16613766754)
+- [Успешный запуск CI](https://github.com/eljke/lyritakt/actions/runs/48967187127) · [IPA и SHA-256 в CI](https://github.com/eljke/lyritakt/actions/runs/48967187127/artifacts/16613916761) · [Журналы и xcresult](https://github.com/eljke/lyritakt/actions/runs/48967187127/artifacts/16613766754)
 
 ## TDD для LRC
 
-- [Red](https://github.com/eljke/yandex-lyrics-carplay-cityray/actions/runs/48966033250). 2 теста запущены, 1 упал ожидаемо с двумя несовпадениями. До реализации получен пустой список при ожидаемых пяти отметках.
-- [Green](https://github.com/eljke/yandex-lyrics-carplay-cityray/actions/runs/48966232013). После реализации парсера 4 из 4 тестов прошли. В тестах есть границы после перемотки и контроль размера файла.
+- [Red](https://github.com/eljke/lyritakt/actions/runs/48966033250). 2 теста запущены, 1 упал ожидаемо с двумя несовпадениями. До реализации получен пустой список при ожидаемых пяти отметках.
+- [Green](https://github.com/eljke/lyritakt/actions/runs/48966232013). После реализации парсера 4 из 4 тестов прошли. В тестах есть границы после перемотки и контроль размера файла.
 - Парсер повторно проверен в первом и итоговом CI. Отдельный этап рефакторинга не потребовался.

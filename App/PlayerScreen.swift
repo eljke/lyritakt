@@ -53,7 +53,7 @@ struct PlayerScreen: View {
                 .frame(maxWidth: 620)
                 .frame(maxWidth: .infinity)
             }
-            .navigationTitle("Строки")
+            .navigationTitle("LyriTakt")
             .toolbar {
                 Button("Настройки", systemImage: "gearshape") {
                     showSettings = true
