@@ -10,6 +10,7 @@ struct PlayerScreen: View {
     @State private var activity = ActivityCard()
     @State private var cardEnabled = false
     @State private var showSettings = false
+    @State private var showSearch = false
     @State private var showPreview = false
     @State private var showImporter = false
     @State private var importTrackID: String?
@@ -40,6 +41,8 @@ struct PlayerScreen: View {
                     if model.mode == .ynison {
                         sourceActions
                     } else {
+                        Button("Найти текст", systemImage: "magnifyingglass") { showSearch = true }
+                            .buttonStyle(.borderedProminent)
                         HStack {
                             Button("Свой LRC", systemImage: "doc.text") { showPreview = true }
                             Spacer()
@@ -59,6 +62,9 @@ struct PlayerScreen: View {
                     showSettings = true
                 }
             }
+        }
+        .sheet(isPresented: $showSearch) {
+            RecordingSearch(model: model)
         }
         .sheet(isPresented: $showPreview) {
             PreviewEditor(model: model)

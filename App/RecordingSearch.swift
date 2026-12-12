@@ -1,0 +1,88 @@
+import PlaybackCore
+import SwiftUI
+
+@MainActor
+struct RecordingSearch: View {
+    @Environment(\.dismiss) private var dismiss
+    let model: PlayerModel
+    @State private var byLink = true
+    @State private var link = ""
+    @State private var title = ""
+    @State private var artist = ""
+    @State private var album = ""
+    @State private var duration = ""
+    @State private var busy = false
+    @State private var message = ""
+
+    private var manual: Recording? {
+        let parts = duration.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, let minutes = Int(parts[0]), (0...1439).contains(minutes),
+              let seconds = Int(parts[1]), (0...59).contains(seconds) else { return nil }
+        let song = Recording(title: title, artist: artist, album: album, durationMS: (minutes * 60 + seconds) * 1000)
+        return song.request == nil ? nil : song
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Способ", selection: $byLink) {
+                        Text("Ссылка").tag(true)
+                        Text("Вручную").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    if byLink {
+                        TextField("https://music.yandex.ru/…", text: $link)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Text("В Яндекс Музыке выберите «Поделиться» и скопируйте ссылку с /track/ и номером трека. В Яндекс отправится только номер.")
+                            .font(.footnote)
+                    } else {
+                        TextField("Название с версией", text: $title)
+                        TextField("Исполнитель", text: $artist)
+                        TextField("Альбом", text: $album)
+                        TextField("Длительность, например 3:45", text: $duration)
+                            .keyboardType(.numbersAndPunctuation)
+                    }
+                }
+                .disabled(busy)
+                Section {
+                    Button("Найти в LRCLIB") { busy = true }
+                        .disabled(busy || (byLink ? Recording.trackID(from: link) == nil : manual == nil))
+                    if busy { ProgressView("Проверяем запись…") }
+                    if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+                } footer: {
+                    Text("Поиск передаст в LRCLIB название, исполнителя, альбом и длительность. Используйте тексты, на просмотр которых у вас есть права. Таймер запускается вручную.")
+                }
+            }
+            .navigationTitle("Найти текст")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Закрыть") { dismiss() }
+                }
+            }
+            .task(id: busy) {
+                guard busy else { return }
+                defer { busy = false }
+                message = ""
+                do {
+                    let result: CatalogTrack
+                    if byLink, let id = Recording.trackID(from: link) {
+                        result = try await model.catalog.track(id: id)
+                    } else if !byLink, let manual {
+                        result = CatalogTrack(recording: manual, cover: nil)
+                    } else { return }
+                    try Task.checkCancellation()
+                    let lines = try await model.catalog.lines(for: result.recording)
+                    try Task.checkCancellation()
+                    model.openSong(result, lines: lines)
+                    dismiss()
+                } catch {
+                    message = (error as? TrackCatalog.Failure)?.errorDescription ?? "Не удалось выполнить поиск. Проверьте подключение."
+                }
+            }
+        }
+    }
+}
