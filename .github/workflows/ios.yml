@@ -88,6 +88,14 @@ jobs:
             -derivedDataPath build/DerivedData -resultBundlePath build/Tests.xcresult \
             -test-timeouts-enabled YES -maximum-test-execution-time-allowance 150 \
             CODE_SIGNING_ALLOWED=NO test | tee build/logs/test.txt
+      - name: Probe CarPlay test environment
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          if ! bash scripts/probe_carplay.sh > build/logs/carplay.txt 2>&1; then
+            echo "BLOCKED: environment probe failed" >> build/logs/carplay.txt
+          fi
+          cat build/logs/carplay.txt
       - name: Record CI provenance
         shell: bash
         run: |
