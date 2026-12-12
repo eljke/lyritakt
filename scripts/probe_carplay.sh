@@ -6,20 +6,20 @@ echo "CarPlay Simulator installations"
 for directory in /Applications "$DEVELOPER_DIR/Applications"; do
     if [[ -d "$directory/CarPlay Simulator.app" ]]; then echo "Found CarPlay Simulator"; fi
 done
-# Record only the number of connected devices, never hardware identifiers
+# A device entry alone does not establish a physical connection
 if xcrun devicectl list devices --json-output "$RUNNER_TEMP/connected.json" >/dev/null; then
 python3 - "$RUNNER_TEMP/connected.json" <<'PY'
 import json
 import sys
 with open(sys.argv[1]) as source:
     devices = json.load(source)["result"]["devices"]
-print("Connected iPhones:", sum(d.get("hardwareProperties", {}).get("deviceType") == "iPhone" for d in devices))
+print("iPhone entries (physical connection unverified):", sum(d.get("hardwareProperties", {}).get("deviceType") == "iPhone" for d in devices))
 PY
 else
     echo "Connected hardware inventory unavailable"
 fi
 if [[ "$IOS_RUNTIME" != 26-* ]]; then
-    echo "BLOCKED: iOS 27 CarPlay Simulator requires a connected iPhone"
+    echo "BLOCKED: no verified physical iPhone session for iOS 27 CarPlay Simulator"
     exit 0
 fi
 
