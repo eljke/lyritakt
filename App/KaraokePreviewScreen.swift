@@ -1,5 +1,48 @@
 import PlaybackCore
 import SwiftUI
+import UniformTypeIdentifiers
+import UIKit
+
+private enum KaraokeTheme: String, CaseIterable {
+    case midnight, graphite, highContrast
+
+    var title: String {
+        switch self {
+        case .midnight: return "Синий"
+        case .graphite: return "Графит"
+        case .highContrast: return "Контрастный"
+        }
+    }
+
+    var topColor: Color {
+        switch self {
+        case .midnight: return Color(red: 0.09, green: 0.14, blue: 0.24)
+        case .graphite: return Color(white: 0.15)
+        case .highContrast: return .black
+        }
+    }
+
+    var accent: Color { self == .highContrast ? .yellow : .cyan }
+    var neighbor: Color { self == .highContrast ? .white.opacity(0.85) : .secondary }
+}
+
+private enum KaraokeTextScale: String, CaseIterable {
+    case normal, large, extraLarge
+    var title: String {
+        switch self {
+        case .normal: return "Обычный"
+        case .large: return "Крупный"
+        case .extraLarge: return "Очень крупный"
+        }
+    }
+    var factor: CGFloat {
+        switch self {
+        case .normal: return 1
+        case .large: return 1.2
+        case .extraLarge: return 1.45
+        }
+    }
+}
 
 @MainActor
 struct KaraokePreviewScreen: View {
@@ -15,6 +58,14 @@ struct KaraokePreviewScreen: View {
     @State private var controlStarted: ContinuousClock.Instant?
     @State private var controlDelayMS: Int?
     @State private var showMetrics = false
+    @State private var exportDocument: KaraokeMetricsDocument?
+    @State private var exporting = false
+    @State private var exportError: String?
+    @AppStorage("karaoke.theme") private var theme: KaraokeTheme = .midnight
+    @AppStorage("karaoke.textScale") private var textScale: KaraokeTextScale = .normal
+    @AppStorage("karaoke.showPrevious") private var showPrevious = true
+    @AppStorage("karaoke.showNext") private var showNext = true
+    @AppStorage("karaoke.showProgress") private var showProgress = true
 
     private var compact: Bool { verticalSizeClass == .compact }
     private var visibleFrame: KaraokeFrame? { scenePhase == .active ? frame : nil }
@@ -37,7 +88,13 @@ struct KaraokePreviewScreen: View {
                     .foregroundStyle(.secondary)
                 Spacer()
             }
-            if showMetrics { metrics }
+            if showMetrics {
+                if compact {
+                    ScrollView { metrics }.frame(maxHeight: 116)
+                } else {
+                    metrics
+                }
+            }
             Text("Предпросмотр на iPhone · вывод текста в CarPlay отключён")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -47,11 +104,21 @@ struct KaraokePreviewScreen: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            LinearGradient(colors: [Color(red: 0.09, green: 0.14, blue: 0.24), .black],
+            LinearGradient(colors: [theme.topColor, .black],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             .ignoresSafeArea()
         }
         .preferredColorScheme(.dark)
+        .fileExporter(isPresented: $exporting, document: exportDocument, contentType: .json,
+                      defaultFilename: "LyriTakt-diagnostics") { result in
+            if case .failure = result { exportError = "Не удалось сохранить диагностический отчёт" }
+            exportDocument = nil
+        }
+        .alert("Экспорт диагностики", isPresented: Binding(
+            get: { exportError != nil }, set: { if !$0 { exportError = nil } }
+        )) {
+            Button("Закрыть", role: .cancel) { exportError = nil }
+        } message: { Text(exportError ?? "") }
         .task(id: scenePhase) {
             guard scenePhase == .active else {
                 frame = nil
@@ -73,7 +140,22 @@ struct KaraokePreviewScreen: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 4)
+            Menu {
+                Picker("Оформление", selection: $theme) {
+                    ForEach(KaraokeTheme.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                Picker("Размер текста", selection: $textScale) {
+                    ForEach(KaraokeTextScale.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                Toggle("Предыдущая строка", isOn: $showPrevious)
+                Toggle("Следующая строка", isOn: $showNext)
+                Toggle("Прогресс строки", isOn: $showProgress)
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel("Оформление караоке")
             Button {
                 showMetrics.toggle()
             } label: {
@@ -94,29 +176,29 @@ struct KaraokePreviewScreen: View {
 
     private func lyrics(_ value: KaraokeFrame) -> some View {
         VStack(alignment: .center, spacing: compact ? 10 : 24) {
-            if !compact, let previous = value.previous, !previous.isEmpty {
+            if showPrevious, !compact, let previous = value.previous, !previous.isEmpty {
                 Text(previous)
                     .font(.title3)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.neighbor)
                     .accessibilityLabel("Предыдущая строка. \(previous)")
             }
             Text(currentText(value))
-                .font(.system(size: lyricSize, weight: .bold, design: .rounded))
+                .font(.system(size: lyricSize * textScale.factor, weight: .bold, design: .rounded))
                 .foregroundStyle(value.phase == .singing ? Color.white : Color.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("karaoke.current")
                 .id(value.index)
-            if value.phase == .singing {
+            if showProgress, value.phase == .singing {
                 ProgressView(value: value.cueProgress)
-                    .tint(.cyan)
+                    .tint(theme.accent)
                     .frame(maxWidth: 260)
                     .accessibilityLabel("Прогресс интервала строки")
             }
-            if let next = value.next, !next.isEmpty {
+            if showNext, let next = value.next, !next.isEmpty {
                 Text(next)
                     .font(.title3)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.neighbor)
                     .accessibilityLabel("Следующая строка. \(next)")
             }
         }
@@ -193,6 +275,12 @@ struct KaraokePreviewScreen: View {
             Text("Макс.: \(ms(statistics.maximumMS)) · пропуски: \(statistics.skippedCues) · смены опоры: \(statistics.reanchors)")
             Text("Реакция на управление: \(ms(controlDelayMS))")
                 .accessibilityIdentifier("karaoke.controlDelay")
+            if model.mode == .ynison {
+                Text("Подключения: \(model.syncMetrics.connectionAttempts) · кадры: \(model.syncMetrics.receivedFrames) · тайм-ауты: \(model.syncMetrics.idleTimeouts)")
+                Text("Макс. поправка опоры: \(ms(model.syncMetrics.maximumAbsoluteCorrectionMS)) · большие поправки: \(model.syncMetrics.largeCorrections)")
+            }
+            Button("Экспорт JSON", systemImage: "square.and.arrow.up") { exportMetrics() }
+                .accessibilityIdentifier("karaoke.export")
             Text("Не измеряет звук или фактический вывод дисплея.")
                 .foregroundStyle(.secondary)
         }
@@ -200,6 +288,24 @@ struct KaraokePreviewScreen: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func exportMetrics() {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let report = KaraokeDiagnosticReport(
+            source: model.mode == .demo ? .demo : .ynison,
+            appVersion: version,
+            operatingSystem: UIDevice.current.systemVersion,
+            cueSampling: statistics,
+            lastControlResponseMS: controlDelayMS,
+            recovery: model.mode == .ynison ? model.syncMetrics : .init()
+        )
+        do {
+            exportDocument = KaraokeMetricsDocument(data: try report.encoded())
+            exporting = true
+        } catch {
+            exportError = "Не удалось сформировать диагностический отчёт"
+        }
     }
 
     private func ms(_ value: Int?) -> String {
@@ -218,7 +324,7 @@ struct KaraokePreviewScreen: View {
 
     private func sample() async {
         var monitor = KaraokeTimingMonitor()
-        var previousLines: [TimedLine] = []
+        var previousRevision: UUID?
         var previousSource: String?
         statistics = monitor.statistics
         controlDelayMS = nil
@@ -226,10 +332,11 @@ struct KaraokePreviewScreen: View {
             let now = model.clock.now
             let lines = model.lines
             let source = model.mode.rawValue + "/" + (model.track?.id ?? "")
-            if previousSource != source || previousLines != lines {
+            let revision = model.lyricsRevision
+            if previousSource != source || previousRevision != revision {
                 monitor = KaraokeTimingMonitor()
                 previousSource = source
-                previousLines = lines
+                previousRevision = revision
             }
             let anchor = model.anchor
             let next = KaraokeFrame.make(lines: lines, anchor: anchor, offsetMS: model.offsetMS, at: now,
@@ -244,7 +351,7 @@ struct KaraokePreviewScreen: View {
                 self.controlStarted = nil
             }
             do {
-                try await Task.sleep(for: .milliseconds(next.paused || next.phase == .disconnected || next.phase == .finished ? 200 : 100))
+                try await Task.sleep(for: KaraokeSamplingPolicy.delay(frame: next, lines: lines, speed: anchor?.speed ?? 0))
             } catch { return }
         }
     }

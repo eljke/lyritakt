@@ -2,7 +2,7 @@ name: iOS build
 
 on:
   pull_request:
-    branches: [master, experiment/parked-lyrics-activity, experiment/background-sync, experiment/cityray-display]
+    branches: [master, experiment/parked-lyrics-activity, experiment/background-sync, experiment/cityray-display, experiment/karaoke-preview]
     types: [opened, synchronize, reopened]
   workflow_dispatch:
     inputs:
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   ios:
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'experiment/parked-lyrics-activity' || github.head_ref == 'experiment/background-sync' || github.head_ref == 'experiment/cityray-display' || github.head_ref == 'experiment/karaoke-preview'))
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'experiment/parked-lyrics-activity' || github.head_ref == 'experiment/background-sync' || github.head_ref == 'experiment/cityray-display' || github.head_ref == 'experiment/karaoke-preview' || github.head_ref == 'experiment/sync-refinement'))
     strategy:
       fail-fast: false
       matrix:
