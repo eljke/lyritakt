@@ -19,12 +19,13 @@ final class MotionProbe {
     private(set) var status = "Не запущен"
     private(set) var deadline: ContinuousClock.Instant?
     private var lastRemoteFrame: ContinuousClock.Instant?
-    private var lastUsableSample: ContinuousClock.Instant?
+    private var lease = BackgroundObservationLease()
 
     @ObservationIgnored private let clock = ContinuousClock()
     @ObservationIgnored private let log = Logger(subsystem: "net.eljke.yandexlyrics", category: "MotionProbe")
     @ObservationIgnored private var locationTask: Task<Void, Never>?
     @ObservationIgnored private var timeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var sampleTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundSession: CLBackgroundActivitySession?
     @ObservationIgnored private var serviceSession: CLServiceSession?
     @ObservationIgnored private var generation = UUID()
@@ -32,7 +33,14 @@ final class MotionProbe {
     // A diagnostic may observe existing metadata while genuinely monitoring
     // motion. It must not be used as evidence of a parking interlock.
     var canObserveInBackground: Bool {
-        isActive && observationRequested && lastUsableSample != nil
+        isActive && observationRequested && (deadline.map { clock.now < $0 } ?? false)
+            && lease.allowsObservation(at: clock.now)
+    }
+
+    var observationRemaining: Duration {
+        guard canObserveInBackground, let deadline else { return .zero }
+        let now = clock.now
+        return max(.zero, min(lease.remaining(at: now), now.duration(to: deadline)))
     }
 
     func start(includeRemote: Bool) {
@@ -46,7 +54,7 @@ final class MotionProbe {
         backgroundActivitySubmissions = 0
         maxRemoteGapSeconds = 0
         lastRemoteFrame = nil
-        lastUsableSample = nil
+        invalidateSample()
         observationRequested = includeRemote
         isActive = true
         status = "Ожидаем разрешение и первый замер"
@@ -79,8 +87,14 @@ final class MotionProbe {
     }
 
     func expireIfNeeded() {
-        guard isActive, let deadline, clock.now >= deadline else { return }
-        stop(reason: "Истекли 120 секунд")
+        guard isActive, let deadline else { return }
+        if clock.now >= deadline {
+            stop(reason: "Истекли 120 секунд")
+        } else if lease.expiration != nil && !lease.allowsObservation(at: clock.now) {
+            invalidateSample()
+            evidence = .unknown
+            status = "Замер устарел; положение P неизвестно"
+        }
     }
 
     private func consume(_ update: CLLocationUpdate) {
@@ -94,18 +108,24 @@ final class MotionProbe {
             stop(reason: "CoreLocation не может доставлять события")
             return
         }
-        if update.authorizationRequestInProgress { return }
+        if update.authorizationRequestInProgress {
+            invalidateSample()
+            evidence = .unknown
+            return
+        }
         locationEvents += 1
         if UIApplication.shared.applicationState == .background { backgroundLocationEvents += 1 }
         guard !update.locationUnavailable, let location = update.location else {
+            invalidateSample()
             evidence = .unknown
             status = "Нет свежего замера"
             return
         }
+        let age = Date().timeIntervalSince(location.timestamp)
         evidence = MotionEvidence.assess(
             speed: location.speed, speedAccuracy: location.speedAccuracy,
             horizontalAccuracy: location.horizontalAccuracy,
-            sampleAge: Date().timeIntervalSince(location.timestamp),
+            sampleAge: age,
             reducedAccuracy: update.accuracyLimited
         )
         if evidence == .motionDetected {
@@ -113,14 +133,33 @@ final class MotionProbe {
             return
         }
         if evidence == .noMotionDetected {
-            lastUsableSample = clock.now
+            refreshLease(age: age)
             status = "Движение не обнаружено; положение P неизвестно"
         } else {
             // Unknown samples cannot qualify a session for remote observation.
-            lastUsableSample = nil
+            invalidateSample()
             status = "Недостаточно точный замер; положение P неизвестно"
         }
         log.info("Location event: \(self.evidence.rawValue, privacy: .public)")
+    }
+
+    private func refreshLease(age: TimeInterval) {
+        sampleTask?.cancel()
+        lease.record(evidence, sampleAge: age, at: clock.now)
+        guard let expiry = lease.expiration else { return }
+        let id = generation
+        sampleTask = Task { [weak self] in
+            do { try await ContinuousClock().sleep(until: expiry) }
+            catch { return }
+            guard let self, self.generation == id else { return }
+            self.expireIfNeeded()
+        }
+    }
+
+    private func invalidateSample() {
+        lease.revoke()
+        sampleTask?.cancel()
+        sampleTask = nil
     }
 
     func recordRemoteFrame() {
@@ -147,7 +186,7 @@ final class MotionProbe {
         generation = UUID()
         isActive = false
         observationRequested = false
-        lastUsableSample = nil
+        invalidateSample()
         locationTask?.cancel()
         timeoutTask?.cancel()
         locationTask = nil

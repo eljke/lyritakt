@@ -2,6 +2,7 @@ import ActivityKit
 import Observation
 import PlaybackCore
 import SwiftUI
+import UIKit
 
 @MainActor
 @Observable
@@ -179,8 +180,13 @@ final class PlayerModel {
         connectionID = UUID()
     }
 
+    private var remoteObservationAllowed: Bool {
+        mode == .ynison && hasToken && !terminal &&
+            (UIApplication.shared.applicationState != .background || motionProbe.canObserveInBackground)
+    }
+
     func observe() async {
-        guard mode == .ynison, hasToken, !terminal else { return }
+        guard remoteObservationAllowed else { return }
         let currentID = connectionID
         let token: String
         do {
@@ -197,20 +203,27 @@ final class PlayerModel {
 
         remoteStatus = "Подключаемся к Ynison"
         var attempts = 0
-        while !Task.isCancelled && connectionID == currentID {
+        while !Task.isCancelled && connectionID == currentID && remoteObservationAllowed {
             do {
                 if let deadline = networkNotBefore, clock.now < deadline {
                     remoteStatus = "Сервис просит подождать"
                     try await clock.sleep(until: deadline)
                 }
                 try Task.checkCancellation()
+                motionProbe.expireIfNeeded()
+                guard remoteObservationAllowed else { return }
                 try await service.observe(token: token, deviceID: registrationID) { [weak self] frame in
-                    guard let self, self.connectionID == currentID, !Task.isCancelled else { return }
+                    guard let self, self.connectionID == currentID, !Task.isCancelled else {
+                        throw CancellationError()
+                    }
+                    self.motionProbe.expireIfNeeded()
+                    guard self.remoteObservationAllowed else { throw CancellationError() }
                     attempts = 0
                     self.apply(frame)
                 }
             } catch {
-                guard !Task.isCancelled, connectionID == currentID else { return }
+                guard !(error is CancellationError), !Task.isCancelled,
+                      connectionID == currentID, remoteObservationAllowed else { return }
                 let failure = error as? YnisonFailure ?? .unavailable
                 switch failure {
                 case .idle:
@@ -315,6 +328,21 @@ final class PlayerModel {
                                  next: window.next.map(Self.bounded))
         }
         return state
+    }
+
+    // A heartbeat must never make an old playback anchor fresh again.
+    func activityValidity(inBackground: Bool) -> Duration {
+        let now = clock.now
+        var remaining = Duration.seconds(PlayerActivity.labLyricsEnabled ? 8 : 45)
+        if mode == .ynison {
+            guard let anchor = remoteAnchor else { return .zero }
+            remaining = min(remaining, anchor.observedAt.advanced(by: .seconds(45)) > now
+                            ? now.duration(to: anchor.observedAt.advanced(by: .seconds(45))) : .zero)
+        }
+        if inBackground {
+            remaining = min(remaining, motionProbe.observationRemaining)
+        }
+        return max(.zero, remaining)
     }
 
     private static func bounded(_ value: String) -> String {

@@ -148,9 +148,11 @@ struct PlayerScreen: View {
                 do {
                     model.motionProbe.expireIfNeeded()
                     if !running && !model.motionProbe.canObserveInBackground { return }
+                    let validity = model.activityValidity(inBackground: !running)
                     let submitted = try await activity.publish(
-                        model.activityState(forceStale: !running && !model.motionProbe.canObserveInBackground),
-                        start: start && running)
+                        model.activityState(forceStale: !running && validity <= .zero),
+                        start: start && running,
+                        validFor: validity)
                     if submitted { model.motionProbe.recordActivitySubmission() }
                     start = false
                     try await Task.sleep(for: .milliseconds(PlayerActivity.labLyricsEnabled ? 250 : (running ? 1000 : 2000)))

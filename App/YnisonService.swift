@@ -28,7 +28,7 @@ final class YnisonService {
         session.invalidateAndCancel()
     }
 
-    func observe(token: String, deviceID: String, onState: (YnisonWire.State) -> Void) async throws {
+    func observe(token: String, deviceID: String, onState: (YnisonWire.State) throws -> Void) async throws {
         let redirectRequest = try YnisonWire.socketRequest(token: token, deviceID: deviceID, redirect: nil)
         let redirectData = try await withSocket(redirectRequest) { socket in
             try await receive(socket, deadline: .seconds(12), timeout: .unavailable)
@@ -45,7 +45,7 @@ final class YnisonService {
                 let data = try await receive(socket, deadline: .seconds(hadState ? 35 : 12), timeout: hadState ? .idle : .unavailable)
                 try Task.checkCancellation()
                 let frame = try YnisonWire.state(from: data, observedAt: clock.now)
-                onState(frame)
+                try onState(frame)
                 hadState = true
             }
         }
