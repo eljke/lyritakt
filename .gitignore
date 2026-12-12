@@ -1,0 +1,13 @@
+/.build/
+/build/
+/dist/
+/YandexLyrics.xcodeproj/
+/DerivedData/
+/.venv/
+__pycache__/
+*.xcuserstate
+*.ipa
+*.p12
+*.mobileprovision
+.env
+.DS_Store
