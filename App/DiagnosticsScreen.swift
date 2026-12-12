@@ -35,6 +35,7 @@ struct DiagnosticsScreen: View {
                 NavigationLink("Проверка видеовыхода") { VideoRouteProbeScreen() }
                 NavigationLink("Отчёт Cityray") { CityrayDisplayReport() }
                     .accessibilityIdentifier("cityray.open")
+                NavigationLink("Видео с текстом") { ParkedVideoScreen(model: model) }
                 Text("Штатный AirPlay Video. Проверка на стоянке, отдельно от музыки. Наличие маршрута не подтверждает положение P.")
                     .font(.footnote)
             }
