@@ -1,11 +1,13 @@
 import json
+import os
 import sys
 
 runtimes = json.load(sys.stdin)["devices"]
-runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-2"
+runtime = "com.apple.CoreSimulator.SimRuntime.iOS-" + os.environ["IOS_RUNTIME"]
+model = os.environ["PHONE_MODEL"]
 for device in runtimes.get(runtime, []):
-    if device["isAvailable"] and device["name"] == "iPhone 18 Pro Max":
+    if device["isAvailable"] and device["name"] == model:
         print(device["udid"])
         break
 else:
-    sys.exit("Missing iPhone 18 Pro Max simulator with iOS 27.2")
+    sys.exit(f"Missing {model} simulator for {runtime}")
