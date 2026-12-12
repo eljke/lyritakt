@@ -1,0 +1,277 @@
+import ActivityKit
+import Observation
+import PlaybackCore
+import SwiftUI
+
+@MainActor
+@Observable
+final class PlayerModel {
+    enum Mode: String, CaseIterable, Identifiable {
+        case demo, ynison
+
+        var id: Self { self }
+
+        var label: String {
+            switch self {
+            case .demo: return "Демо"
+            case .ynison: return "Яндекс Музыка"
+            }
+        }
+    }
+
+    private static let demoDuration = 24_000
+    private static let demoLyrics = """
+    [00:00.00]Город тихо гасит окна
+    [00:04.00]Синий свет скользит по крышам
+    [00:08.00]Дождь читает названия улиц
+    [00:12.00]За стеклом плывёт трамвай
+    [00:16.00]У последней остановки
+    [00:20.00]Тишина берёт аккорд
+    """
+
+    var mode: Mode = .demo {
+        didSet {
+            guard oldValue != mode else { return }
+            resetRemote()
+            if mode == .demo { setDemo(position: 0, paused: false) }
+        }
+    }
+    private(set) var hasToken = false
+    private(set) var connectionID = UUID()
+    private(set) var remoteStatus = "Подключите аккаунт"
+    private(set) var devices: [YnisonWire.Device] = []
+    private(set) var preferredPhone = ""
+    private(set) var track: YnisonWire.Track?
+    private(set) var artist = ""
+    private(set) var remoteAnchor: PlaybackAnchor?
+    private(set) var demoAnchor: PlaybackAnchor
+    private(set) var importedTrackID: String?
+    private(set) var offsetMS = 0
+
+    let clock = ContinuousClock()
+    private let service = YnisonService()
+    private let registrationID = UUID().uuidString.lowercased()
+    private let demoLines = (try? LRC.parse(PlayerModel.demoLyrics)) ?? []
+    private var importedLines: [TimedLine] = []
+    private var networkNotBefore: ContinuousClock.Instant?
+    private var activeSourceID: String?
+    private var terminal = false
+
+    init() {
+        demoAnchor = PlaybackAnchor(positionMS: 0, durationMS: Self.demoDuration, isPaused: false, speed: 1, observedAt: clock.now)
+        hasToken = (try? TokenVault.read()) != nil
+    }
+
+    var anchor: PlaybackAnchor? { mode == .demo ? demoAnchor : remoteAnchor }
+    var lines: [TimedLine] { mode == .demo ? demoLines : importedLines }
+    var title: String { mode == .demo ? "Синий фонарь" : track?.title.nonEmpty ?? "Ожидание трека" }
+    var byline: String { mode == .demo ? "Синтетический текст" : artist }
+
+    func position(at time: ContinuousClock.Instant) -> Int {
+        let value = mode == .demo
+            ? demoAnchor.position(at: time, freshness: .seconds(86_400))
+            : remoteAnchor?.position(at: time) ?? 0
+        return mode == .demo && !demoAnchor.isPaused && value == Self.demoDuration ? Self.demoDuration : value
+    }
+
+    func setDemo(position: Int, paused: Bool) {
+        demoAnchor = PlaybackAnchor(positionMS: min(max(0, position), Self.demoDuration), durationMS: Self.demoDuration,
+                                    isPaused: paused, speed: 1, observedAt: clock.now)
+    }
+
+    func setOffset(_ value: Int) {
+        offsetMS = max(-5000, min(5000, value))
+    }
+
+    func saveToken(_ input: String) throws {
+        _ = try TokenVault.save(input)
+        hasToken = true
+        resetRemote()
+        mode = .ynison
+    }
+
+    func logout() throws {
+        try TokenVault.remove()
+        hasToken = false
+        resetRemote()
+    }
+
+    func choosePhone(_ id: String) {
+        preferredPhone = id
+        clearTrack()
+        connectionID = UUID()
+    }
+
+    func reconnect() {
+        terminal = false
+        connectionID = UUID()
+    }
+
+    func observe() async {
+        guard mode == .ynison, hasToken, !terminal else { return }
+        let currentID = connectionID
+        let token: String
+        do {
+            guard let storedToken = try TokenVault.read() else {
+                hasToken = false
+                remoteStatus = "Токен отсутствует"
+                return
+            }
+            token = storedToken
+        } catch {
+            remoteStatus = "Хранилище недоступно. Разблокируйте iPhone"
+            return
+        }
+
+        remoteStatus = "Подключаемся к Ynison"
+        var attempts = 0
+        while !Task.isCancelled && connectionID == currentID {
+            do {
+                if let deadline = networkNotBefore, clock.now < deadline {
+                    remoteStatus = "Сервис просит подождать"
+                    try await clock.sleep(until: deadline)
+                }
+                try Task.checkCancellation()
+                try await service.observe(token: token, deviceID: registrationID) { [weak self] frame in
+                    guard let self, self.connectionID == currentID, !Task.isCancelled else { return }
+                    attempts = 0
+                    self.apply(frame)
+                }
+            } catch {
+                guard !Task.isCancelled, connectionID == currentID else { return }
+                let failure = error as? YnisonFailure ?? .unavailable
+                switch failure {
+                case .idle:
+                    continue
+                case .unauthorized, .displaced, .invalidResponse:
+                    clearTrack(discardImport: failure == .unauthorized)
+                    terminal = true
+                    switch failure {
+                    case .unauthorized: remoteStatus = "Токен отклонён. Проверьте доступ к сервису"
+                    case .displaced: remoteStatus = "Ynison завершил сессию"
+                    default: remoteStatus = "Формат ответа Ynison изменился"
+                    }
+                    return
+                case .throttled(let seconds):
+                    clearTrack(discardImport: false)
+                    networkNotBefore = clock.now.advanced(by: .seconds(seconds))
+                case .unavailable:
+                    clearTrack(discardImport: false)
+                    attempts += 1
+                    remoteStatus = "Нет связи с Ynison"
+                    let seconds = min(60.0, pow(2.0, Double(min(attempts, 6)))) + Double.random(in: 0...1)
+                    do { try await Task.sleep(for: .seconds(seconds)) }
+                    catch { return }
+                }
+            }
+        }
+    }
+
+    func loadArtist(for trackID: String) async {
+        guard let token = try? TokenVault.read() else { return }
+        let session = connectionID
+        let sourceID = activeSourceID
+        do {
+            let artistNames = try await service.artistNames(trackID: trackID, token: token)
+            guard !Task.isCancelled, session == connectionID, sourceID == activeSourceID, track?.id == trackID else { return }
+            artist = artistNames
+        } catch {
+            // Metadata is optional and its failures must not restart the playback session
+        }
+    }
+
+    func importLyrics(from url: URL, for trackID: String) throws {
+        guard track?.id == trackID else { throw ImportFailure.changedTrack }
+        let granted = url.startAccessingSecurityScopedResource()
+        defer { if granted { url.stopAccessingSecurityScopedResource() } }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let data = try file.read(upToCount: LRC.byteLimit + 1) ?? Data()
+        guard data.count <= LRC.byteLimit, let text = String(data: data, encoding: .utf8) else {
+            throw ImportFailure.invalidFile
+        }
+        let parsed = try LRC.parse(text)
+        guard parsed.contains(where: { !$0.text.isEmpty }) else { throw ImportFailure.noTimestamps }
+        importedTrackID = trackID
+        importedLines = parsed
+        offsetMS = 0
+    }
+
+    enum ImportFailure: Error {
+        case changedTrack, invalidFile, noTimestamps
+    }
+
+    func activityState(forceStale: Bool) -> PlayerActivity.ContentState {
+        if forceStale {
+            return .init(title: "", artist: "", playback: .disconnected)
+        }
+        if mode == .demo {
+            return .init(title: "Синий фонарь", artist: "", playback: .demo)
+        }
+        guard let track, let anchor, !anchor.isStale(at: clock.now) else {
+            return .init(title: "", artist: "", playback: .disconnected)
+        }
+        return .init(title: Self.bounded(track.title), artist: Self.bounded(artist),
+                     playback: anchor.isPaused ? .paused : .playing)
+    }
+
+    private static func bounded(_ value: String) -> String {
+        String(decoding: value.utf8.prefix(220), as: UTF8.self)
+    }
+
+    private func apply(_ state: YnisonWire.State) {
+        devices = state.devices.filter { $0.isIOS && $0.isOnline }
+        let chosenID = state.phoneID(preferred: preferredPhone.nonEmpty)
+        guard let chosenID else {
+            clearTrack(discardImport: false)
+            remoteStatus = devices.count > 1 ? "Выберите iPhone в настройках" : "Выбранный iPhone недоступен"
+            return
+        }
+        guard chosenID == state.activeID else {
+            clearTrack(discardImport: false)
+            remoteStatus = state.activeID?.nonEmpty == nil
+                ? "Нет активного плеера" : "Сейчас играет другое устройство"
+            return
+        }
+        guard let nextTrack = state.track, let anchor = state.anchor else {
+            clearTrack(discardImport: false)
+            remoteStatus = "Ожидаем трек и позицию с iPhone"
+            return
+        }
+        if track?.id != nextTrack.id || activeSourceID != chosenID {
+            artist = ""
+            if importedTrackID != nextTrack.id { discardLyrics() }
+        }
+        activeSourceID = chosenID
+        track = nextTrack
+        remoteAnchor = anchor
+        remoteStatus = anchor.isPaused ? "Пауза на iPhone" : "Воспроизведение с iPhone"
+    }
+
+    private func clearTrack(discardImport: Bool = true) {
+        track = nil
+        remoteAnchor = nil
+        artist = ""
+        activeSourceID = nil
+        if discardImport { discardLyrics() }
+    }
+
+    private func discardLyrics() {
+        importedTrackID = nil
+        importedLines = []
+        offsetMS = 0
+    }
+
+    private func resetRemote() {
+        connectionID = UUID()
+        preferredPhone = ""
+        devices = []
+        terminal = false
+        clearTrack()
+        remoteStatus = hasToken ? "Ожидаем подключение" : "Подключите аккаунт"
+    }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+}

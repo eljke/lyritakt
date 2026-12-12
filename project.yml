@@ -1,0 +1,59 @@
+name: YandexLyrics
+options:
+  deploymentTarget:
+    iOS: "26.0"
+packages:
+  PlaybackCore:
+    path: .
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  YandexLyrics:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies:
+      - package: PlaybackCore
+      - target: LyricsActivity
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.eljke.yandexlyrics
+        INFOPLIST_FILE: App/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+  LyricsActivity:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.eljke.yandexlyrics.activity
+        INFOPLIST_FILE: Widget/Info.plist
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1"
+  PlaybackCoreTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/PlaybackCoreTests]
+    dependencies:
+      - package: PlaybackCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.eljke.yandexlyrics.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  YandexLyrics:
+    build:
+      targets:
+        YandexLyrics: all
+    test:
+      targets: [PlaybackCoreTests]
+      gatherCoverageData: false
+      parallelizable: false

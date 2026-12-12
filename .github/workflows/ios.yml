@@ -1,0 +1,72 @@
+name: iOS build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 18
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Generate project
+        shell: bash
+        run: |
+          mkdir -p build/tools build/logs dist
+          {
+            git rev-parse HEAD
+            xcodebuild -version
+            xcodebuild -showsdks
+          } | tee build/logs/toolchain.txt
+          curl --retry 3 -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o build/tools/xcodegen.zip
+          echo 'a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73  build/tools/xcodegen.zip' | shasum -a 256 -c
+          unzip -oq build/tools/xcodegen.zip -d build/tools
+          XCODEGEN="$(find build/tools -type f -name xcodegen -print -quit)"
+          test -x "$XCODEGEN"
+          "$XCODEGEN" --version | tee -a build/logs/toolchain.txt
+          "$XCODEGEN" generate
+          xcodebuild -project YandexLyrics.xcodeproj -list | tee build/logs/project.txt
+          xcodebuild -project YandexLyrics.xcodeproj -scheme YandexLyrics -showdestinations | tee build/logs/destinations.txt
+      - name: Test on iPhone simulator
+        shell: bash
+        run: |
+          udid="$(xcrun simctl list devices available --json | python3 scripts/select_simulator.py)"
+          printf '%s\n' "$udid" | tee build/logs/simulator.txt
+          xcrun simctl boot "$udid"
+          xcodebuild -project YandexLyrics.xcodeproj -scheme YandexLyrics \
+            -destination "platform=iOS Simulator,id=$udid" -parallel-testing-enabled NO \
+            -derivedDataPath build/DerivedData -resultBundlePath build/Tests.xcresult \
+            CODE_SIGNING_ALLOWED=NO test | tee build/logs/test.txt
+      - name: Build and verify unsigned iPhoneOS IPA
+        shell: bash
+        run: |
+          xcodebuild -project YandexLyrics.xcodeproj -scheme YandexLyrics \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO build | tee build/logs/device.txt
+          bash scripts/package_ipa.sh
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: iOS-build-logs
+          path: |
+            build/logs/
+            build/Tests.xcresult/
+          retention-days: 7
+      - name: Upload IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: YandexLyrics-unsigned
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
