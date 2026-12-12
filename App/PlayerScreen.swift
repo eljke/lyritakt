@@ -21,8 +21,8 @@ struct PlayerScreen: View {
     private var running: Bool { scenePhase != .background }
     private var connection: UUID? { running && model.mode == .ynison && model.hasToken ? model.connectionID : nil }
     private var artistRequest: String? { connection.flatMap { id in model.track.map { "\(id)/\($0.id)" } } }
-    private var cardState: PlayerActivity.ContentState {
-        model.activityState(forceStale: !running)
+    private var cardRunning: Bool {
+        PlayerActivity.labLyricsEnabled ? scenePhase == .active : running
     }
 
     var body: some View {
@@ -118,25 +118,34 @@ struct PlayerScreen: View {
                 await model.loadRecording(for: trackID)
             }
         }
-        .task(id: cardEnabled) {
-            if cardEnabled {
-                do { try await activity.publish(cardState, start: true) }
-                catch {
-                    errorText = "Проверьте разрешение на эфиры для приложения в настройках iPhone"
+        .onChange(of: cardRunning) { _, active in
+            if PlayerActivity.labLyricsEnabled && !active { cardEnabled = false }
+        }
+        .task(id: [cardEnabled, cardRunning]) {
+            guard cardEnabled else { await activity.stop(); return }
+            guard cardRunning else {
+                if PlayerActivity.labLyricsEnabled { await activity.stop() }
+                else { try? await activity.publish(model.activityState(forceStale: true), start: false) }
+                return
+            }
+            let deadline = model.clock.now.advanced(by: .seconds(120))
+            var start = true
+            while !Task.isCancelled {
+                if PlayerActivity.labLyricsEnabled && model.clock.now >= deadline {
                     cardEnabled = false
+                    return
                 }
-            } else {
-                await activity.stop()
-            }
-        }
-        .onChange(of: cardState) { _, state in
-            if cardEnabled {
-                Task { try? await activity.publish(state, start: false) }
-            }
-        }
-        .onChange(of: model.remoteAnchor?.observedAt) { _, _ in
-            if cardEnabled && running {
-                Task { try? await activity.publish(cardState, start: false) }
+                do {
+                    try await activity.publish(model.activityState(forceStale: false), start: start)
+                    start = false
+                    try await Task.sleep(for: .milliseconds(250))
+                } catch is CancellationError {
+                    return
+                } catch {
+                    errorText = "Не удалось обновить Live Activity. Проверьте разрешение на эфиры."
+                    cardEnabled = false
+                    return
+                }
             }
         }
     }
@@ -369,9 +378,15 @@ private struct SettingsScreen: View {
                         }
                 }
                 Section("Карточка CarPlay") {
-                    Toggle("Включить Live Activity", isOn: $cardEnabled)
-                    Text("Название, исполнитель и статус. Для обновлений держите приложение открытым. Доступность карточки зависит от iPhone и CarPlay.")
-                        .font(.footnote)
+                    if PlayerActivity.labLyricsEnabled {
+                        Toggle("Тест текста: симулятор", isOn: $cardEnabled)
+                        Text("Лабораторный режим симулятора. Сеанс до 2 минут; при уходе приложения в фон выключается. На физическом устройстве текст в Live Activity отключён до проверки безопасного режима парковки.")
+                            .font(.footnote)
+                    } else {
+                        Toggle("Включить Live Activity", isOn: $cardEnabled)
+                        Text("Название, исполнитель и статус. Текст в обычной сборке отключён. Для обновлений держите приложение открытым.")
+                            .font(.footnote)
+                    }
                 }
             }
             .navigationTitle("Настройки")

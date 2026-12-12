@@ -297,17 +297,23 @@ final class PlayerModel {
     }
 
     func activityState(forceStale: Bool) -> PlayerActivity.ContentState {
-        if forceStale {
+        let now = clock.now
+        guard !forceStale, let anchor,
+              mode == .demo || (track != nil && !anchor.isStale(at: now)) else {
             return .init(title: "", artist: "", playback: .disconnected)
         }
-        if mode == .demo {
-            return .init(title: title, artist: "", playback: .demo)
+        var state = PlayerActivity.ContentState(
+            title: Self.bounded(title), artist: Self.bounded(mode == .demo ? "" : artist),
+            playback: anchor.isPaused ? .paused : (mode == .demo ? .demo : .playing))
+        let position = self.position(at: now)
+        if PlayerActivity.labLyricsEnabled, position < anchor.durationMS,
+           let window = LRC.window(in: lines, at: position + offsetMS) {
+            state.lyrics = .init(index: window.index,
+                                 previous: window.previous.map(Self.bounded),
+                                 current: window.current.map(Self.bounded),
+                                 next: window.next.map(Self.bounded))
         }
-        guard track != nil, let anchor, !anchor.isStale(at: clock.now) else {
-            return .init(title: "", artist: "", playback: .disconnected)
-        }
-        return .init(title: Self.bounded(title), artist: Self.bounded(artist),
-                     playback: anchor.isPaused ? .paused : .playing)
+        return state
     }
 
     private static func bounded(_ value: String) -> String {
