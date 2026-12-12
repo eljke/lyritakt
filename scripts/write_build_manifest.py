@@ -14,7 +14,7 @@ def main():
     with zipfile.ZipFile(ipa) as archive:
         info = plistlib.loads(archive.read("Payload/YandexLyrics.app/Info.plist"))
     manifest = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "version": info["CFBundleShortVersionString"],
         "build": info["CFBundleVersion"],
         "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
@@ -25,7 +25,11 @@ def main():
         "unsigned": True,
         "simulatorTestsPassed": True,
         "physicalCarPlayValidated": False,
-        "physicalLyricsEnabled": False,
+        "deviceLiveActivityLyrics": False,
+        "parkedVideoPrototype": True,
+        "airPlayVideoValidated": False,
+        "syntheticVideoDecoded": True,
+        "carPlaySimulatorValidated": False,
     }
     output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
