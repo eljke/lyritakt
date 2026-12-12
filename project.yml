@@ -48,12 +48,22 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.eljke.yandexlyrics.tests
         GENERATE_INFOPLIST_FILE: YES
+  PlayerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: YandexLyrics
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.eljke.yandexlyrics.uitests
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   YandexLyrics:
     build:
       targets:
         YandexLyrics: all
     test:
-      targets: [PlaybackCoreTests]
+      targets: [PlaybackCoreTests, PlayerUITests]
       gatherCoverageData: false
       parallelizable: false

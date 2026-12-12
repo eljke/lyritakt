@@ -43,7 +43,7 @@ jobs:
           printf '%s\n' "$udid" | tee build/logs/simulator.txt
           xcrun simctl boot "$udid"
           xcodebuild -project YandexLyrics.xcodeproj -scheme YandexLyrics \
-            -destination "platform=iOS Simulator,id=$udid" -parallel-testing-enabled NO \
+            -destination "platform=iOS Simulator,id=$udid,arch=arm64" -parallel-testing-enabled NO \
             -derivedDataPath build/DerivedData -resultBundlePath build/Tests.xcresult \
             CODE_SIGNING_ALLOWED=NO test | tee build/logs/test.txt
       - name: Build and verify unsigned iPhoneOS IPA

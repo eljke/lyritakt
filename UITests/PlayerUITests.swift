@@ -1,0 +1,37 @@
+import XCTest
+
+final class PlayerUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    func testDemoLaunchesAndRespondsToPause() {
+        let app = XCUIApplication()
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts["Синий фонарь"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Синтетический текст"].exists)
+        let pause = app.buttons["Пауза"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.tap()
+        let resume = app.buttons["Продолжить"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        resume.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Демо на iPhone"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func testYandexModeShowsAccountSetupWithoutStartingPlayback() {
+        let app = XCUIApplication()
+        app.launch()
+        app.buttons["Яндекс Музыка"].tap()
+        XCTAssertTrue(app.staticTexts["Подключите аккаунт"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Пауза"].exists)
+        app.buttons["Настроить подключение"].tap()
+        XCTAssertTrue(app.secureTextFields.firstMatch.waitForExistence(timeout: 5))
+    }
+}
