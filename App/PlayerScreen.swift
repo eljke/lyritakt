@@ -36,6 +36,10 @@ struct PlayerScreen: View {
                     }
                     .pickerStyle(.segmented)
 
+                    if PlayerActivity.labLyricsEnabled {
+                        LabActivityInspector(enabled: $cardEnabled)
+                    }
+
                     TimelineView(.periodic(from: .now, by: 0.2)) { _ in
                         playback(at: model.clock.now)
                     }

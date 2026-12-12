@@ -25,6 +25,11 @@ struct DiagnosticsScreen: View {
                 LabeledContent("Автопоиск LRCLIB", value: model.autoSearch ? "Включён" : "Выключен")
                 if !model.searchStatus.isEmpty { Text(model.searchStatus) }
             }
+            Section("Проверка автомобильного дисплея") {
+                NavigationLink("Проверка видеовыхода") { VideoRouteProbeScreen() }
+                Text("Штатный AirPlay Video. Проверка на стоянке, отдельно от музыки. Наличие маршрута не подтверждает положение P.")
+                    .font(.footnote)
+            }
             Section("Live Activity") {
                 LabeledContent("Разрешение iOS", value: ActivityAuthorizationInfo().areActivitiesEnabled ? "Есть" : "Отключено")
                 LabeledContent("Активных карточек", value: String(Activity<PlayerActivity>.activities.count))

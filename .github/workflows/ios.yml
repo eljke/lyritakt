@@ -16,17 +16,21 @@ permissions:
 
 concurrency:
   group: lyritakt-${{ github.ref }}-${{ inputs.compatibility }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
   ios:
     if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/parked-lyrics-activity')
-    runs-on: ${{ inputs.compatibility && 'macos-15' || 'xcode-27' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        compatibility: ${{ github.event_name == 'pull_request' && fromJSON('[false,true]') || (inputs.compatibility && fromJSON('[true]') || fromJSON('[false]')) }}
+    runs-on: ${{ matrix.compatibility && 'macos-15' || 'xcode-27' }}
     timeout-minutes: 24
     env:
-      DEVELOPER_DIR: /Applications/Xcode_${{ inputs.compatibility && '26.3' || '27.2' }}.app/Contents/Developer
-      IOS_RUNTIME: ${{ inputs.compatibility && '26-2' || '27-2' }}
-      PHONE_MODEL: ${{ inputs.compatibility && 'iPhone 17 Pro Max' || 'iPhone 18 Pro Max' }}
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.compatibility && '26.3' || '27.2' }}.app/Contents/Developer
+      IOS_RUNTIME: ${{ matrix.compatibility && '26-2' || '27-2' }}
+      PHONE_MODEL: ${{ matrix.compatibility && 'iPhone 17 Pro Max' || 'iPhone 18 Pro Max' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Generate project
@@ -58,7 +62,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: LyriTakt-unsigned
+          name: LyriTakt-unsigned${{ matrix.compatibility && '-ios26' || '-ios27' }}
           path: dist/
           if-no-files-found: error
           retention-days: 14
@@ -69,6 +73,8 @@ jobs:
           udid="$(xcrun simctl list devices available --json | python3 scripts/select_simulator.py)"
           printf '%s\n' "$udid" | tee build/logs/simulator.txt
           xcrun simctl bootstatus "$udid" -b
+          xcrun simctl help > build/logs/simctl-capabilities.txt
+          xcrun simctl list devices available --json > build/logs/simulators.json
           xcodebuild -project YandexLyrics.xcodeproj -scheme YandexLyrics \
             -destination "platform=iOS Simulator,id=$udid,arch=arm64" -parallel-testing-enabled NO \
             -derivedDataPath build/DerivedData -resultBundlePath build/Tests.xcresult \
@@ -83,7 +89,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: iOS-build-logs
+          name: iOS-build-logs${{ matrix.compatibility && '-ios26' || '-ios27' }}
           path: |
             build/logs/
             build/Tests.xcresult/

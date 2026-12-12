@@ -57,6 +57,62 @@ final class PlayerUITests: XCTestCase {
         add(attachment)
     }
 
+    func testLabPublishesRealActivityContent() {
+        let app = XCUIApplication()
+        app.launch()
+        let toggle = app.buttons["lab.activity.toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        let pause = app.buttons["Пауза"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.tap()
+
+        let slider = app.sliders["Позиция таймера"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        slider.adjust(toNormalizedSliderPosition: 0.10)
+        toggle.tap()
+
+        let current = app.staticTexts["lab.activity.current"]
+        let playback = app.staticTexts["lab.activity.playback"]
+        func check(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 10) {
+            let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", value), object: element)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: timeout), .completed, "Expected \(value)")
+        }
+        check(playback, "paused")
+        check(current, "Город тихо гасит окна")
+        slider.adjust(toNormalizedSliderPosition: 0.60)
+        check(current, "За стеклом плывёт трамвай")
+        slider.adjust(toNormalizedSliderPosition: 0.10)
+        check(current, "Город тихо гасит окна")
+        app.buttons["Продолжить"].tap()
+        check(playback, "demo")
+        check(current, "Синий свет скользит по крышам", timeout: 8)
+
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "ActivityKit content inspector on iPhone simulator (not CarPlay)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        toggle.tap()
+        check(playback, "none")
+    }
+
+    func testVideoProbePreparesLocalMovie() {
+        let app = XCUIApplication()
+        app.launch()
+        app.buttons["Настройки"].tap()
+        app.buttons["Диагностика"].tap()
+        let link = app.buttons["Проверка видеовыхода"]
+        if !link.isHittable { app.swipeUp() }
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        XCTAssertTrue(app.staticTexts["probe.video.ready"].waitForExistence(timeout: 25))
+        XCTAssertTrue(app.buttons["Воспроизвести"].exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Local video probe (not external playback)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testYandexModeShowsAccountSetupWithoutStartingPlayback() {
         let app = XCUIApplication()
         app.launch()
