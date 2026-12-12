@@ -24,7 +24,13 @@ final class PlayerModel {
     let motionProbe = MotionProbe()
     private var previewTrack: CatalogTrack?
     private var remoteTrack: CatalogTrack?
-    private var onlineLines: [TimedLine] = []
+    private(set) var lyricsRevision = UUID()
+    private(set) var recordingRevision = UUID()
+    private(set) var syncMetrics = SyncRecoveryMetrics()
+    private var waitingForUnlock = false
+    private var onlineLines: [TimedLine] = [] {
+        didSet { if oldValue != onlineLines { lyricsRevision = UUID() } }
+    }
     private(set) var searchStatus = ""
     var autoSearch = false {
         didSet {
@@ -35,7 +41,9 @@ final class PlayerModel {
     }
     var hasOnlineLyrics: Bool { !onlineLines.isEmpty }
     var cover: URL? { mode == .demo ? previewTrack?.cover : remoteTrack?.cover }
-    private var preview: [TimedLine] = []
+    private var preview: [TimedLine] = [] {
+        didSet { if oldValue != preview { lyricsRevision = UUID() } }
+    }
     var hasPreview: Bool { !preview.isEmpty }
     private var demoDuration: Int {
         previewTrack?.recording.durationMS ?? preview.last.map { $0.startMS + 10_000 } ?? 24_000
@@ -75,7 +83,9 @@ final class PlayerModel {
     private let library = LyricsLibrary(directory: URL.applicationSupportDirectory.appendingPathComponent("LocalLyrics"))
     private var importedText = ""
     var libraryMessage = ""
-    private var importedLines: [TimedLine] = []
+    private var importedLines: [TimedLine] = [] {
+        didSet { if oldValue != importedLines { lyricsRevision = UUID() } }
+    }
     private var networkNotBefore: ContinuousClock.Instant?
     private var activeSourceID: String?
     private var terminal = false
@@ -189,6 +199,14 @@ final class PlayerModel {
     func reconnect() {
         clearTrack(discardImport: false)
         terminal = false
+        waitingForUnlock = false
+        connectionID = UUID()
+    }
+
+    func resumeAfterUnlock() {
+        guard waitingForUnlock, mode == .ynison, hasToken, !terminal,
+              UIApplication.shared.isProtectedDataAvailable else { return }
+        waitingForUnlock = false
         connectionID = UUID()
     }
 
@@ -209,12 +227,14 @@ final class PlayerModel {
             }
             token = storedToken
         } catch {
+            waitingForUnlock = true
             remoteStatus = "Хранилище недоступно. Разблокируйте iPhone"
             return
         }
 
+        waitingForUnlock = false
         remoteStatus = "Подключаемся к Ynison"
-        var attempts = 0
+        var backoff = ReconnectBackoff()
         while !Task.isCancelled && connectionID == currentID && remoteObservationAllowed {
             do {
                 if let deadline = networkNotBefore, clock.now < deadline {
@@ -224,22 +244,23 @@ final class PlayerModel {
                 try Task.checkCancellation()
                 motionProbe.expireIfNeeded()
                 guard remoteObservationAllowed else { return }
+                syncMetrics.recordAttempt()
                 try await service.observe(token: token, deviceID: registrationID) { [weak self] frame in
                     guard let self, self.connectionID == currentID, !Task.isCancelled else {
                         throw CancellationError()
                     }
                     self.motionProbe.expireIfNeeded()
                     guard self.remoteObservationAllowed else { throw CancellationError() }
-                    attempts = 0
+                    backoff.reset()
+                    self.syncMetrics.recordFrame()
                     self.apply(frame)
                 }
             } catch {
                 guard !(error is CancellationError), !Task.isCancelled,
                       connectionID == currentID, remoteObservationAllowed else { return }
                 let failure = error as? YnisonFailure ?? .unavailable
+                syncMetrics.recordFailure(failure)
                 switch failure {
-                case .idle:
-                    continue
                 case .unauthorized, .displaced, .invalidResponse:
                     clearTrack(discardImport: failure == .unauthorized)
                     terminal = true
@@ -252,12 +273,11 @@ final class PlayerModel {
                 case .throttled(let seconds):
                     clearTrack(discardImport: false)
                     networkNotBefore = clock.now.advanced(by: .seconds(seconds))
-                case .unavailable:
+                case .idle, .unavailable:
                     clearTrack(discardImport: false)
-                    attempts += 1
-                    remoteStatus = "Нет связи с Ynison. Повторяем подключение"
-                    let seconds = min(60.0, pow(2.0, Double(min(attempts, 6)))) + Double.random(in: 0...1)
-                    do { try await Task.sleep(for: .seconds(seconds)) }
+                    remoteStatus = "Нет свежих кадров Ynison. Повторяем подключение"
+                    let delay = backoff.nextDelay(jitter: Double.random(in: 0...1))
+                    do { try await Task.sleep(for: delay) }
                     catch { return }
                 }
             }
@@ -267,8 +287,10 @@ final class PlayerModel {
     func loadRecording(for trackID: String) async {
         let session = connectionID
         let sourceID = activeSourceID
+        let revision = recordingRevision
         func current() -> Bool {
-            !Task.isCancelled && session == connectionID && sourceID == activeSourceID && track?.id == trackID
+            !Task.isCancelled && session == connectionID && sourceID == activeSourceID &&
+                recordingRevision == revision && track?.id == trackID
         }
         do {
             try await Task.sleep(for: .milliseconds(350))
@@ -380,7 +402,12 @@ final class PlayerModel {
             remoteStatus = "Ожидаем трек и позицию с iPhone"
             return
         }
+        if track?.id == nextTrack.id, activeSourceID == chosenID, let previous = remoteAnchor {
+            guard anchor.observedAt >= previous.observedAt else { return }
+            syncMetrics.recordCorrection(previous: previous, received: anchor)
+        }
         if track?.id != nextTrack.id || activeSourceID != chosenID {
+            recordingRevision = UUID()
             clearOnlineData()
             if importedTrackID != nextTrack.id {
                 discardLyrics()
@@ -404,6 +431,7 @@ final class PlayerModel {
     }
 
     private func clearTrack(discardImport: Bool = true) {
+        if track != nil || activeSourceID != nil { recordingRevision = UUID() }
         track = nil
         remoteAnchor = nil
         clearOnlineData()
@@ -432,6 +460,8 @@ final class PlayerModel {
         preferredPhone = ""
         devices = []
         terminal = false
+        waitingForUnlock = false
+        syncMetrics = SyncRecoveryMetrics()
         clearTrack()
         remoteStatus = hasToken ? "Ожидаем подключение" : "Подключите аккаунт"
     }

@@ -2,6 +2,7 @@ import ActivityKit
 import PlaybackCore
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 @MainActor
 struct PlayerScreen: View {
@@ -22,7 +23,9 @@ struct PlayerScreen: View {
     private var running: Bool { scenePhase != .background }
     private var observing: Bool { running || model.motionProbe.canObserveInBackground }
     private var connection: UUID? { observing && model.mode == .ynison && model.hasToken ? model.connectionID : nil }
-    private var artistRequest: String? { running ? connection.flatMap { id in model.track.map { "\(id)/\($0.id)" } } : nil }
+    private var artistRequest: String? {
+        running ? connection.flatMap { id in model.track.map { "\(id)/\($0.id)/\(model.recordingRevision)" } } : nil
+    }
     private var cardRunning: Bool {
         PlayerActivity.labLyricsEnabled ? scenePhase == .active : observing
     }
@@ -123,7 +126,13 @@ struct PlayerScreen: View {
         .onChange(of: observing) { _, isObserving in
             if !isObserving { model.suspend() }
         }
-        .onChange(of: scenePhase) { _, _ in model.motionProbe.expireIfNeeded() }
+        .onChange(of: scenePhase) { _, phase in
+            model.motionProbe.expireIfNeeded()
+            if phase == .active { model.resumeAfterUnlock() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            model.resumeAfterUnlock()
+        }
         .onChange(of: model.mode) { _, _ in model.motionProbe.stop(reason: "Источник изменён") }
         .onChange(of: model.hasToken) { _, available in
             if !available { model.motionProbe.stop(reason: "Доступ к Ynison отключён") }

@@ -201,6 +201,8 @@ final class PlayerUITests: XCTestCase {
         app.buttons["Метрики синхронизации"].tap()
         XCTAssertTrue(app.staticTexts["karaoke.metrics"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["karaoke.controlDelay"].exists)
+        XCTAssertTrue(app.buttons["karaoke.export"].exists)
+        XCTAssertTrue(app.buttons["Оформление караоке"].exists)
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Full-screen iPhone karaoke preview and local timing diagnostics"
         attachment.lifetime = .keepAlways

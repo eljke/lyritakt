@@ -3,7 +3,7 @@ import Foundation
 /// Measures the lateness of a locally sampled cue against its predicted
 /// boundary on an unchanged anchor. It does not measure sound or display latency.
 public struct KaraokeTimingMonitor: Sendable {
-    public struct Statistics: Equatable, Sendable {
+    public struct Statistics: Equatable, Codable, Sendable {
         public let samples: Int
         public let medianMS: Int?
         public let p95MS: Int?
@@ -21,6 +21,7 @@ public struct KaraokeTimingMonitor: Sendable {
 
     private var previous: Sample?
     private var delays: [Int] = []
+    private var sortedDelays: [Int] = []
     private var skipped = 0
     private var changes = 0
     public init() {}
@@ -57,10 +58,11 @@ public struct KaraokeTimingMonitor: Sendable {
         guard lag.isFinite, lag >= 0, lag <= Double(Int32.max) else { return }
         delays.append(Int(lag.rounded()))
         if delays.count > 120 { delays.removeFirst(delays.count - 120) }
+        sortedDelays = delays.sorted()
     }
 
     public var statistics: Statistics {
-        let sorted = delays.sorted()
+        let sorted = sortedDelays
         func percentile(_ fraction: Double) -> Int? {
             guard !sorted.isEmpty else { return nil }
             let index = max(0, Int(ceil(Double(sorted.count) * fraction)) - 1)
