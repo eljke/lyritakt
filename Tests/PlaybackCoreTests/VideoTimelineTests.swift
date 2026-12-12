@@ -47,6 +47,15 @@ final class VideoTimelineTests: XCTestCase {
         XCTAssertEqual(next.target(anchor: fresh, at: end, freshness: .seconds(45))?.window.current, "New")
     }
 
+    func testFinalHoldSplitsTheRemainingTimeEvenly() throws {
+        let lines = try LRC.parse("[00:00]A\n[00:04]B")
+        let movie = try XCTUnwrap(VideoTimeline(lines: lines, durationMS: 8000, offsetMS: 0))
+        XCTAssertEqual(movie.sampleTimes, [0, 4000, 6000])
+        XCTAssertEqual(movie.window(at: 6000)?.current, "B")
+        let short = try XCTUnwrap(VideoTimeline(lines: lines, durationMS: 4001, offsetMS: 0))
+        XCTAssertEqual(short.sampleTimes, [0, 4000])
+    }
+
     func testNoEmptyOrUnboundedMovie() throws {
         XCTAssertNil(VideoTimeline(lines: [], durationMS: 1200, offsetMS: 0))
         let lines = try LRC.parse("[00:02]A")

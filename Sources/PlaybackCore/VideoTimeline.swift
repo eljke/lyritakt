@@ -22,6 +22,14 @@ public struct VideoTimeline: Sendable {
         times = [0] + lines.map { $0.startMS - offsetMS }.filter { $0 > 0 && $0 < durationMS }
     }
 
+    public var sampleTimes: [Int] {
+        var samples = times
+        if let last = samples.last, last < durationMS - 1 {
+            samples.append(last + (durationMS - last) / 2)
+        }
+        return samples
+    }
+
     public func window(at ms: Int) -> LyricWindow? {
         guard (0..<durationMS).contains(ms) else { return nil }
         return LRC.window(in: lines, at: ms + offsetMS)

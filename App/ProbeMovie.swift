@@ -18,6 +18,7 @@ enum ProbeMovie {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("lt-video-\(UUID().uuidString).mp4")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        writer.movieTimeScale = 1000
         var completed = false
         defer {
             if !completed {
@@ -29,10 +30,7 @@ enum ProbeMovie {
         let width = timeline == nil ? 480 : 1280
         let height = timeline == nil ? 270 : 720
         let duration = timeline?.durationMS ?? 9000
-        var times = timeline?.times ?? (0..<90).map { $0 * 100 }
-        if timeline != nil, let last = times.last, last < duration - 1 {
-            times.append(duration - 1)
-        }
+        let times = timeline?.sampleTimes ?? (0..<90).map { $0 * 100 }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,

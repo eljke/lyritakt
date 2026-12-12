@@ -105,7 +105,8 @@ jobs:
             sleep 1
           done
           cp "$proof" build/logs/synthetic-cues.mp4
-          xcrun swift scripts/verify_movie.swift build/logs/synthetic-cues.mp4 | tee build/logs/video.txt
+          xcrun swiftc -O scripts/verify_movie.swift -o "$RUNNER_TEMP/verify-movie"
+          "$RUNNER_TEMP/verify-movie" build/logs/synthetic-cues.mp4 | tee build/logs/video.txt
       - name: Probe CarPlay test environment
         if: always() && hashFiles('build/Tests.xcresult/Info.plist') != ''
         timeout-minutes: 12

@@ -31,11 +31,14 @@ while let sample = output.copyNextSampleBuffer() {
         }
     }
     precondition(mask.count > 1500, "Empty active line")
-    if ms < 23000 { precondition(mask != previous, "Active line did not change") }
+    if ms < 22000 { precondition(mask != previous, "Active line did not change") }
     previous = mask
     times.append(ms)
     print("Decoded sample at", ms, "ms, highlighted pixels", mask.count / 3)
 }
-precondition(reader.status == .completed)
-precondition(times == [0, 4000, 8000, 12000, 16000, 20000, 23999])
+for _ in 0..<100 where reader.status == .reading {
+    Thread.sleep(forTimeInterval: 0.02)
+}
+precondition(reader.status == .completed, "Decoder status \(reader.status.rawValue), error \(String(describing: reader.error)), samples \(times)")
+precondition(times == [0, 4000, 8000, 12000, 16000, 20000, 22000])
 print("PASS: six distinct successive cues, 1280x720, 24 seconds, no audio")
