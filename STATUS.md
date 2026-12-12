@@ -1,5 +1,12 @@
 # Статус проекта
 
+## LyriTakt 0.3.0 · сборка 4
+
+- Поиск синхронного текста по ссылке или данным записи доступен без токена. Добавлены обложки, анимация строк, диагностика и опциональный автопоиск при смене трека в Ynison.
+- [Сборка и тесты](https://github.com/eljke/lyritakt/actions/runs/48972217823) на коммите `281ac4850e0a18f8d15c22955e604d5dac553d21`. 16 тестов логики и 4 теста интерфейса прошли на симуляторе iPhone 18 Pro Max с iOS 27.2. [Сборка для проверки совместимости с iOS 26.2](https://github.com/eljke/lyritakt/actions/runs/48972989718).
+- [IPA](https://github.com/eljke/lyritakt/releases/tag/v0.3.0) для arm64 требует локальной подписи. SHA-256 до подписи `7969d5c42a17c9feda49a1b2518cb53d2b726063a3577c53162460f901e66bb6`.
+- Публичные запросы к каталогу и LRCLIB проверены отдельно с Windows. Живой сеанс Ynison, установка на iPhone и показ карточки в CarPlay требуют проверки. Вход в Яндекс Музыку на телефоне не передаёт авторизацию приложению.
+
 ## LyriTakt 0.2.0 · сборка 3
 
 - Сборка для iPhoneOS 27.2, arm64, минимум iOS 26.0. [CI](https://github.com/eljke/lyritakt/actions/runs/48970679299) · [IPA и контрольная сумма](https://github.com/eljke/lyritakt/actions/runs/48970679299/artifacts/16614304900)
