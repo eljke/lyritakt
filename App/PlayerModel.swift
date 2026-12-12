@@ -19,9 +19,23 @@ final class PlayerModel {
         }
     }
 
+    let catalog = TrackCatalog()
+    private var previewTrack: CatalogTrack?
+    private var remoteTrack: CatalogTrack?
+    private var onlineLines: [TimedLine] = []
+    private(set) var searchStatus = ""
+    var autoSearch = false {
+        didSet {
+            onlineLines = []
+            searchStatus = ""
+            if importedTrackID == nil { offsetMS = 0 }
+        }
+    }
+    var hasOnlineLyrics: Bool { !onlineLines.isEmpty }
+    var cover: URL? { mode == .demo ? previewTrack?.cover : remoteTrack?.cover }
     private var preview: [TimedLine] = []
     var hasPreview: Bool { !preview.isEmpty }
-    private var demoDuration: Int { preview.last.map { $0.startMS + 10_000 } ?? 24_000 }
+    private var demoDuration: Int { previewTrack?.recording.durationMS ?? preview.last.map { $0.startMS + 10_000 } ?? 24_000 }
     private static let demoLyrics = """
     [00:00.00]Город тихо гасит окна
     [00:04.00]Синий свет скользит по крышам
@@ -68,9 +82,18 @@ final class PlayerModel {
     }
 
     var anchor: PlaybackAnchor? { mode == .demo ? demoAnchor : remoteAnchor }
-    var lines: [TimedLine] { mode == .demo ? (hasPreview ? preview : demoLines) : importedLines }
-    var title: String { mode == .demo ? (hasPreview ? "Мой текст" : "Синий фонарь") : track?.title.nonEmpty ?? "Ожидание трека" }
-    var byline: String { mode == .demo ? (hasPreview ? "Ручной таймер" : "Синтетический текст") : artist }
+    var lines: [TimedLine] {
+        if mode == .demo { return hasPreview ? preview : demoLines }
+        return importedTrackID == track?.id && track != nil ? importedLines : onlineLines
+    }
+    var title: String {
+        if mode == .demo { return previewTrack?.recording.title ?? (hasPreview ? "Мой текст" : "Синий фонарь") }
+        return remoteTrack?.recording.title ?? track?.title.nonEmpty ?? "Ожидание трека"
+    }
+    var byline: String {
+        if mode == .demo { return previewTrack?.recording.artist ?? (hasPreview ? "Ручной таймер" : "Синтетический текст") }
+        return artist
+    }
 
     func position(at time: ContinuousClock.Instant) -> Int {
         mode == .demo
@@ -82,11 +105,19 @@ final class PlayerModel {
     func openPreview(_ text: String) throws {
         let parsed = try LRC.parse(text)
         guard parsed.contains(where: { !$0.text.isEmpty }) else { throw ImportFailure.noTimestamps }
+        previewTrack = nil
         preview = parsed
         setDemo(position: 0, paused: true)
     }
 
+    func openSong(_ song: CatalogTrack, lines: [TimedLine]) {
+        previewTrack = song
+        preview = lines
+        setDemo(position: 0, paused: true)
+    }
+
     func closePreview() {
+        previewTrack = nil
         preview = []
         setDemo(position: 0, paused: false)
     }
@@ -125,6 +156,7 @@ final class PlayerModel {
     func logout() throws {
         try TokenVault.remove()
         hasToken = false
+        autoSearch = false
         resetRemote()
     }
 
@@ -206,16 +238,31 @@ final class PlayerModel {
         }
     }
 
-    func loadArtist(for trackID: String) async {
-        guard let token = try? TokenVault.read() else { return }
+    func loadRecording(for trackID: String) async {
         let session = connectionID
         let sourceID = activeSourceID
+        func current() -> Bool {
+            !Task.isCancelled && session == connectionID && sourceID == activeSourceID && track?.id == trackID
+        }
         do {
-            let artistNames = try await service.artistNames(trackID: trackID, token: token)
-            guard !Task.isCancelled, session == connectionID, sourceID == activeSourceID, track?.id == trackID else { return }
-            artist = artistNames
+            try await Task.sleep(for: .milliseconds(350))
+            let result = try await catalog.track(id: trackID)
+            guard current(), let anchor = remoteAnchor else { return }
+            remoteTrack = result
+            artist = result.recording.artist
+            guard autoSearch, importedTrackID == nil else { return }
+            guard abs(result.recording.durationMS - anchor.durationMS) <= 2000 else {
+                searchStatus = "Длительность записи отличается. Выберите LRC вручную."
+                return
+            }
+            searchStatus = "Поиск в LRCLIB…"
+            let lines = try await catalog.lines(for: result.recording)
+            guard current(), autoSearch, importedTrackID == nil else { return }
+            onlineLines = lines
+            searchStatus = "Синхронный текст · LRCLIB"
         } catch {
-            // Metadata is optional and its failures must not restart the playback session
+            guard current(), importedTrackID == nil else { return }
+            searchStatus = (error as? TrackCatalog.Failure)?.errorDescription ?? "Не удалось получить данные записи"
         }
     }
 
@@ -236,6 +283,8 @@ final class PlayerModel {
         let text = try Self.readLyrics(from: url)
         let parsed = try LRC.parse(text)
         guard parsed.contains(where: { !$0.text.isEmpty }) else { throw ImportFailure.noTimestamps }
+        onlineLines = []
+        searchStatus = ""
         importedTrackID = trackID
         importedLines = parsed
         importedText = text
@@ -254,10 +303,10 @@ final class PlayerModel {
         if mode == .demo {
             return .init(title: title, artist: "", playback: .demo)
         }
-        guard let track, let anchor, !anchor.isStale(at: clock.now) else {
+        guard track != nil, let anchor, !anchor.isStale(at: clock.now) else {
             return .init(title: "", artist: "", playback: .disconnected)
         }
-        return .init(title: Self.bounded(track.title), artist: Self.bounded(artist),
+        return .init(title: Self.bounded(title), artist: Self.bounded(artist),
                      playback: anchor.isPaused ? .paused : .playing)
     }
 
@@ -285,7 +334,7 @@ final class PlayerModel {
             return
         }
         if track?.id != nextTrack.id || activeSourceID != chosenID {
-            artist = ""
+            clearOnlineData()
             if importedTrackID != nextTrack.id {
                 discardLyrics()
                 do {
@@ -309,9 +358,17 @@ final class PlayerModel {
     private func clearTrack(discardImport: Bool = true) {
         track = nil
         remoteAnchor = nil
-        artist = ""
+        clearOnlineData()
         activeSourceID = nil
         if discardImport { discardLyrics() }
+    }
+
+    private func clearOnlineData() {
+        artist = ""
+        remoteTrack = nil
+        onlineLines = []
+        searchStatus = ""
+        if importedTrackID == nil { offsetMS = 0 }
     }
 
     private func discardLyrics() {

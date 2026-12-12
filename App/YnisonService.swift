@@ -1,7 +1,7 @@
 import Foundation
 import PlaybackCore
 
-private final class RejectRedirects: NSObject, URLSessionTaskDelegate {
+final class RejectRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
@@ -49,29 +49,6 @@ final class YnisonService {
                 hadState = true
             }
         }
-    }
-
-    func artistNames(trackID: String, token: String) async throws -> String {
-        guard !trackID.isEmpty, trackID.utf8.count <= 30, trackID.allSatisfy({ "0123456789".contains($0) }),
-              let url = URL(string: "https://api.music.yandex.net/tracks/\(trackID)") else { return "" }
-
-        var request = URLRequest(url: url, timeoutInterval: 12)
-        request.setValue("OAuth \(token)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session.data(for: request)
-        if let response = response as? HTTPURLResponse, !(200..<300).contains(response.statusCode) {
-            throw failure(for: response)
-        }
-        guard data.count <= 1_048_576 else { throw YnisonFailure.invalidResponse }
-        struct Response: Decodable {
-            struct Track: Decodable {
-                struct Artist: Decodable { let name: String }
-                let id: String
-                let artists: [Artist]
-            }
-            let result: [Track]
-        }
-        let tracks = try JSONDecoder().decode(Response.self, from: data).result
-        return tracks.first(where: { $0.id == trackID })?.artists.map(\.name).joined(separator: ", ") ?? ""
     }
 
     private func withSocket<Value>(

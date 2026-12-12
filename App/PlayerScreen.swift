@@ -92,9 +92,9 @@ struct PlayerScreen: View {
         .task(id: connection) {
             if connection != nil { await model.observe() }
         }
-        .task(id: artistRequest) {
+        .task(id: artistRequest.map { $0 + String(model.autoSearch) }) {
             if artistRequest != nil, let trackID = model.track?.id {
-                await model.loadArtist(for: trackID)
+                await model.loadRecording(for: trackID)
             }
         }
         .task(id: cardEnabled) {
@@ -216,10 +216,13 @@ struct PlayerScreen: View {
                 showImporter = true
             }
             .buttonStyle(.borderedProminent)
+            if !model.searchStatus.isEmpty {
+                Text(model.searchStatus).font(.footnote)
+            }
             if !model.libraryMessage.isEmpty {
                 Text(model.libraryMessage).font(.footnote)
             }
-            if model.importedTrackID != track.id {
+            if model.importedTrackID != track.id && !model.hasOnlineLyrics {
                 Text("Выберите LRC именно для этой записи. Текст и поправка сохранятся на iPhone для следующих прослушиваний.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -302,6 +305,11 @@ private struct SettingsScreen: View {
                             }
                         }
                     }
+                }
+                Section("Автопоиск текстов") {
+                    Toggle("Искать в LRCLIB", isOn: Binding(get: { model.autoSearch }, set: { model.autoSearch = $0 }))
+                    Text("До закрытия приложения передавать в LRCLIB исполнителя, трек, альбом и длительность при смене записи. Локальный LRC имеет приоритет. Используйте тексты, на просмотр которых у вас есть права.")
+                        .font(.footnote)
                 }
                 Section("Библиотека LRC") {
                     Text("Привязанные к трекам файлы остаются на iPhone после выхода из аккаунта.")
