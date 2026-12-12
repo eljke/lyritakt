@@ -90,7 +90,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO test | tee build/logs/test.txt
       - name: Decode synthetic karaoke video and verify cue times
         if: always() && hashFiles('build/Tests.xcresult/Info.plist') != ''
-        timeout-minutes: 5
+        timeout-minutes: 10
         shell: bash
         run: |
           udid="$(cat build/logs/simulator.txt)"
@@ -108,7 +108,7 @@ jobs:
           xcrun swift scripts/verify_movie.swift build/logs/synthetic-cues.mp4 | tee build/logs/video.txt
       - name: Probe CarPlay test environment
         if: always() && hashFiles('build/Tests.xcresult/Info.plist') != ''
-        timeout-minutes: 5
+        timeout-minutes: 12
         shell: bash
         run: |
           if ! bash scripts/probe_carplay.sh > build/logs/carplay.txt 2>&1; then

@@ -139,6 +139,19 @@ struct PlayerScreen: View {
         .onChange(of: model.hasToken) { _, available in
             if !available { model.motionProbe.stop(reason: "Доступ к Ynison отключён") }
         }
+        #if targetEnvironment(simulator)
+        .task(id: scenePhase) {
+            guard scenePhase == .active, ProcessInfo.processInfo.arguments.contains("--carplay-demo") else { return }
+            model.setDemo(position: 0, paused: false)
+            cardEnabled = true
+            for _ in 0..<4 {
+                do { try await Task.sleep(for: .seconds(23)) }
+                catch { return }
+                guard cardEnabled else { return }
+                model.setDemo(position: 0, paused: false)
+            }
+        }
+        #endif
         .task(id: connection) {
             if connection != nil { await model.observe() }
         }

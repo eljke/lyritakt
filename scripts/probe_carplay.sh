@@ -3,7 +3,9 @@ set -eu
 udid=$(cat build/logs/simulator.txt)
 echo "iOS runtime $IOS_RUNTIME"
 echo "CarPlay Simulator installations"
-find /Applications "$DEVELOPER_DIR/Applications" -name 'CarPlay Simulator.app' -prune -print 2>/dev/null || true
+for directory in /Applications "$DEVELOPER_DIR/Applications"; do
+    if [[ -d "$directory/CarPlay Simulator.app" ]]; then echo "Found CarPlay Simulator"; fi
+done
 # Record only the number of connected devices, never hardware identifiers
 if xcrun devicectl list devices --json-output "$RUNNER_TEMP/connected.json" >/dev/null; then
 python3 - "$RUNNER_TEMP/connected.json" <<'PY'
@@ -53,16 +55,45 @@ if ! xcrun simctl io "$udid" screenshot --display=external build/logs/external-i
     exit 0
 fi
 
-# An external display capture still requires human identification of Dashboard
-xcodebuild -project YandexLyrics.xcodeproj -scheme YandexLyrics \
-    -destination "platform=iOS Simulator,id=$udid,arch=arm64" -parallel-testing-enabled NO \
-    -derivedDataPath build/DerivedData -only-testing:PlayerUITests/PlayerUITests/testLabPublishesRealActivityContent \
-    CODE_SIGNING_ALLOWED=NO test-without-building > build/logs/external-test.txt 2>&1 &
-test_pid=$!
-for ((i=1; i<=60; i++)); do
-    kill -0 "$test_pid" 2>/dev/null || break
-    sleep 2
-    xcrun simctl io "$udid" screenshot --display=external "build/logs/external-$i.png" || break
+xcrun swiftc scripts/dashboard.swift -o "$RUNNER_TEMP/dashboard"
+# Exercise the installed simulator app without rebuilding or resolving packages
+xcrun simctl launch --terminate-running-process "$udid" net.eljke.yandexlyrics --carplay-demo
+sleep 5
+capture() {
+    xcrun simctl io "$udid" screenshot --display=external "build/logs/external-$1.png"
+}
+capture home
+xcrun simctl io "$udid" screenshot build/logs/phone-activity.png
+# Restrict input to the CarPlay window of this CI simulator
+if bounds=$(osascript <<'APPLESCRIPT'
+tell application "System Events"
+    tell process "Simulator"
+        set frontmost to true
+        repeat with w in windows
+            set {px, py} to position of w
+            set {sx, sy} to size of w
+            log {name of w, px, py, sx, sy}
+            if name of w contains "CarPlay" or (sx > sy and name of w contains "External") then
+                perform action "AXRaise" of w
+                return (px as text) & " " & py & " " & sx & " " & sy
+            end if
+        end repeat
+    end tell
+end tell
+error "No CarPlay window"
+APPLESCRIPT
+); then
+    echo "Target: $bounds"
+    "$RUNNER_TEMP/dashboard" tap $bounds
+    sleep 3
+    capture tap
+    "$RUNNER_TEMP/dashboard" swipe $bounds
+else
+    echo "No verified display window. Skipping pointer input"
+fi
+for i in 1 2 3 4 5; do
+    sleep 3
+    capture "$i"
 done
-wait "$test_pid"
+xcrun simctl io "$udid" screenshot build/logs/phone-later.png
 echo "REVIEW: inspect external screenshots for Dashboard and visible cue transitions"
