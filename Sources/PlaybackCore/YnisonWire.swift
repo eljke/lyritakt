@@ -136,8 +136,7 @@ public enum YnisonWire {
     private static func parseAnchor(_ player: [String: Any], frameMS: Int?, observedAt: ContinuousClock.Instant) -> PlaybackAnchor? {
         guard let status = player["status"] as? [String: Any],
               let duration = integer(status["durationMs"]), (1...86_400_000).contains(duration) else { return nil }
-        let progress = integer(status["progressMs"]) ?? (status["progressMs"] == nil ? 0 : -1)
-        guard (0...duration).contains(progress) else { return nil }
+        guard let progress = integer(status["progressMs"]), (0...duration).contains(progress) else { return nil }
         let isPaused = status["paused"] as? Bool ?? false
         let rate = (status["playbackSpeed"] as? NSNumber)?.doubleValue ?? 1
         let speed = (0.25...4).contains(rate) ? rate : 1
