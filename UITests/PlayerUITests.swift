@@ -166,12 +166,18 @@ final class PlayerUITests: XCTestCase {
         open.tap()
         let playPause = app.buttons["karaoke.playPause"]
         XCTAssertTrue(playPause.waitForExistence(timeout: 10))
+        func checkControl(_ title: String) {
+            let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", title), object: playPause)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed, "Expected \(title)")
+        }
         if playPause.label.contains("Повторить") {
             playPause.tap()
+            checkControl("Пауза")
         }
         if playPause.label.contains("Пауза") {
             playPause.tap()
         }
+        checkControl("Продолжить")
         let current = app.staticTexts["karaoke.current"]
         let slider = app.sliders["karaoke.seek"]
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
@@ -185,6 +191,12 @@ final class PlayerUITests: XCTestCase {
         check("За стеклом плывёт трамвай")
         slider.adjust(toNormalizedSliderPosition: 0.10)
         check("Город тихо гасит окна")
+
+        playPause.tap()
+        checkControl("Пауза")
+        check("Синий свет скользит по крышам")
+        playPause.tap()
+        checkControl("Продолжить")
 
         app.buttons["Метрики синхронизации"].tap()
         XCTAssertTrue(app.staticTexts["karaoke.metrics"].waitForExistence(timeout: 5))
