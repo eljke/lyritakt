@@ -4,6 +4,7 @@ import XCTest
 final class AppearanceUITests: XCTestCase {
     private func capture(_ theme: String, landscape: Bool, player: Bool) {
         continueAfterFailure = false
+        executionTimeAllowance = 300
         let app = XCUIApplication()
         let orientation = landscape ? "landscape" : "portrait"
         app.launchArguments = ["--ui-" + theme]

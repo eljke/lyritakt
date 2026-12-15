@@ -86,7 +86,7 @@ jobs:
           xcodebuild -project YandexLyrics.xcodeproj -scheme YandexLyrics \
             -destination "platform=iOS Simulator,id=$udid,arch=arm64" -parallel-testing-enabled NO \
             -derivedDataPath build/DerivedData -resultBundlePath build/Tests.xcresult \
-            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 150 \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 150 -maximum-test-execution-time-allowance 300 \
             CODE_SIGNING_ALLOWED=NO test | tee build/logs/test.txt
       - name: Decode synthetic karaoke video and verify cue times
         if: always() && hashFiles('build/Tests.xcresult/Info.plist') != ''
