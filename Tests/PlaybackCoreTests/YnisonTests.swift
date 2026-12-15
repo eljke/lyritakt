@@ -162,6 +162,24 @@ final class YnisonTests: XCTestCase {
         return try YnisonWire.state(from: Data(data.utf8), observedAt: ContinuousClock().now)
     }
 
+    func testAnyDeviceModeAcceptsQueueWithoutActiveDevice() throws {
+        let frame = String(decoding: fixture(), as: UTF8.self)
+            .replacingOccurrences(of: #""activeDeviceIdOptional":"head-unit","#, with: "")
+        let state = try YnisonWire.state(from: Data(frame.utf8), observedAt: ContinuousClock().now)
+        let now = 1_700_000_005_000
+        XCTAssertNil(state.playbackSourceID(preferred: nil, nowMS: now))
+        XCTAssertEqual(state.playbackSourceID(preferred: "phone", nowMS: now, anyDevice: true), "ynison-account")
+        let android = try statusFixture(author: "head-unit", active: "head-unit")
+        XCTAssertNil(android.playbackSourceID(preferred: nil, nowMS: now))
+        XCTAssertEqual(android.playbackSourceID(preferred: nil, nowMS: now, anyDevice: true), "ynison-account")
+    }
+
+    func testAnyDeviceModeStillNeedsValidTrackAndPosition() throws {
+        let state = try YnisonWire.state(from: Data(#"{"devices":[],"playerState":{"status":{"paused":true}}}"#.utf8),
+                                         observedAt: ContinuousClock().now)
+        XCTAssertNil(state.playbackSourceID(preferred: nil, nowMS: 1_700_000_005_000, anyDevice: true))
+    }
+
     func testPauseAndStalePositionStayStill() {
         let time = ContinuousClock().now
         let paused = PlaybackAnchor(positionMS: 1000, durationMS: 50_000, isPaused: true, speed: 1, observedAt: time)

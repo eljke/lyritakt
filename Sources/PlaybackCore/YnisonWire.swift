@@ -74,6 +74,16 @@ public enum YnisonWire {
             return source
         }
 
+        // Opt-in account-wide observation accepts a valid queue snapshot even
+        // when Ynison has no active device, or reports a different device type.
+        public func playbackSourceID(preferred: String?, nowMS: Int, anyDevice: Bool = false) -> String? {
+            guard anyDevice else {
+                return playbackPhoneID(preferred: preferred, nowMS: nowMS)
+            }
+            guard track != nil, let anchor, anchor.isValid else { return nil }
+            return "ynison-account"
+        }
+
         public var activeDeviceKnown: Bool {
             guard let activeID else { return false }
             return devices.contains { $0.id == activeID }

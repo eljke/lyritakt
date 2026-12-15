@@ -22,11 +22,11 @@ permissions:
 
 concurrency:
   group: lyritakt-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.compatibility }}-${{ inputs.publish_prerelease }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && github.head_ref == 'fix/ynison-observer-sync' && github.event.pull_request.head.repo.full_name == github.repository) }}
 
 jobs:
   ios:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'fix/ynison-observer-sync')
     strategy:
       fail-fast: false
       matrix:

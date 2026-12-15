@@ -103,6 +103,13 @@ final class PlayerModel {
     private(set) var lastYnisonStateSummary = ""
     private(set) var lastYnisonDiagnostic: YnisonDiagnostic?
     private(set) var preferredPhone = ""
+    var anyPlaybackDevice = UserDefaults.standard.bool(forKey: "ynison.anyPlaybackDevice") {
+        didSet {
+            guard oldValue != anyPlaybackDevice else { return }
+            UserDefaults.standard.set(anyPlaybackDevice, forKey: "ynison.anyPlaybackDevice")
+            if mode == .ynison && hasToken { reconnect() }
+        }
+    }
     private(set) var track: YnisonWire.Track?
     private(set) var artist = ""
     private(set) var remoteAnchor: PlaybackAnchor?
@@ -234,6 +241,7 @@ final class PlayerModel {
         try TokenVault.remove()
         hasToken = false
         autoSearch = false
+        anyPlaybackDevice = false
         resetRemote()
     }
 
@@ -474,19 +482,22 @@ final class PlayerModel {
         let phones = state.devices.filter(\.isIOS)
         knownIOSCount = phones.count
         devices = phones.filter(\.isOnline)
-        let chosenID = state.playbackPhoneID(preferred: preferredPhone.nonEmpty,
-                                            nowMS: Int(Date().timeIntervalSince1970 * 1000))
+        let chosenID = state.playbackSourceID(preferred: preferredPhone.nonEmpty,
+                                             nowMS: Int(Date().timeIntervalSince1970 * 1000),
+                                             anyDevice: anyPlaybackDevice)
         let age = state.statusAgeMS.map { String($0 / 1000) + " с" } ?? "—"
         let position = state.anchor.map { String($0.positionMS / 1000) + "/" + String($0.durationMS / 1000) + " с" } ?? "—"
         let paused = state.anchor.map { $0.isPaused ? "пауза" : "играет" } ?? "—"
         let source = ["iOS": "iOS", "other": "другое", "unknown": "не в списке", "missing": "нет"][state.statusSource] ?? "—"
-        lastYnisonStateSummary += "\nАвтор статуса: \(source) · возраст: \(age) · \(position) · \(paused) · источник: \(chosenID == nil ? "не подтверждён" : (state.activeID == nil ? "по статусу" : "активный"))"
+        lastYnisonStateSummary += "\nАвтор статуса: \(source) · возраст: \(age) · \(position) · \(paused) · источник: \(chosenID == nil ? "не подтверждён" : (anyPlaybackDevice ? "любое устройство" : (state.activeID == nil ? "по статусу" : "активный")))"
         if let candidate = state.track, !candidate.title.isEmpty {
             lastYnisonStateSummary += "\nТрек в очереди: \(Self.bounded(candidate.title))"
         }
         guard let chosenID else {
             clearTrack(discardImport: false)
-            if state.activeID != nil {
+            if anyPlaybackDevice {
+                remoteStatus = "Нет данных о воспроизведении"
+            } else if state.activeID != nil {
                 remoteStatus = "Сейчас играет другое устройство"
             } else if devices.count > 1 && preferredPhone.isEmpty {
                 remoteStatus = "Выберите iPhone в настройках"
@@ -525,7 +536,9 @@ final class PlayerModel {
         track = nextTrack
         remoteAnchor = anchor
         motionProbe.recordRemoteFrame()
-        if state.activeID == nil {
+        if anyPlaybackDevice {
+            remoteStatus = anchor.isPaused ? "Пауза · любое устройство" : "Данные Яндекс Музыки · любое устройство"
+        } else if state.activeID == nil {
             remoteStatus = anchor.isPaused ? "Пауза · по данным Яндекс Музыки" : "Играет · по данным Яндекс Музыки"
         } else {
             remoteStatus = anchor.isPaused ? "Пауза на iPhone" : "Играет на iPhone"

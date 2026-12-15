@@ -480,8 +480,12 @@ private struct SettingsScreen: View {
                     }
                     if !message.isEmpty { Text(message).foregroundStyle(.red) }
                 }
-                if !model.devices.isEmpty {
-                    Section("Устройство воспроизведения") {
+                Section("Устройство воспроизведения") {
+                    Toggle("Любое устройство", isOn: Binding(get: { model.anyPlaybackDevice }, set: { model.anyPlaybackDevice = $0 }))
+                        .accessibilityIdentifier("ynison.anyPlaybackDevice")
+                    Text("Экспериментально: показывать последний трек аккаунта, даже если устройство не определено. Данные могут быть устаревшими.")
+                        .font(.footnote)
+                    if !model.anyPlaybackDevice && !model.devices.isEmpty {
                         Picker("iPhone", selection: Binding(get: { model.preferredPhone }, set: { model.choosePhone($0) })) {
                             Text("Автоматически").tag("")
                             ForEach(model.devices) { device in
