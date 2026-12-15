@@ -7,6 +7,7 @@ final class PlayerUITests: XCTestCase {
 
     func testManualPreviewWithoutAccount() {
         let app = XCUIApplication()
+        app.launchArguments += ["--ui-demo"]
         app.launch()
         let preview = app.buttons["Свой LRC"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
@@ -23,6 +24,7 @@ final class PlayerUITests: XCTestCase {
 
     func testSearchAndDiagnosticsNeedNoAccount() {
         let app = XCUIApplication()
+        app.launchArguments += ["--ui-demo"]
         app.launch()
         let search = app.buttons["Найти текст"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
@@ -39,6 +41,7 @@ final class PlayerUITests: XCTestCase {
 
     func testDemoLaunchesAndRespondsToPause() {
         let app = XCUIApplication()
+        app.launchArguments += ["--ui-demo"]
         app.launch()
 
         XCTAssertTrue(app.staticTexts["Синий фонарь"].waitForExistence(timeout: 10))
@@ -60,6 +63,7 @@ final class PlayerUITests: XCTestCase {
     func testLabPublishesRealActivityContent() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-long-cues"]
+        app.launchArguments += ["--ui-demo"]
         app.launch()
         let toggle = app.buttons["lab.activity.toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
@@ -98,6 +102,7 @@ final class PlayerUITests: XCTestCase {
     func testParkedVideoRendersTimedLyrics() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-long-cues"]
+        app.launchArguments += ["--ui-demo"]
         app.launch()
         app.buttons["Настройки"].tap()
         app.buttons["Диагностика"].tap()
@@ -129,6 +134,7 @@ final class PlayerUITests: XCTestCase {
 
     func testVideoProbePreparesLocalMovie() {
         let app = XCUIApplication()
+        app.launchArguments += ["--ui-demo"]
         app.launch()
         app.buttons["Настройки"].tap()
         app.buttons["Диагностика"].tap()
@@ -146,6 +152,7 @@ final class PlayerUITests: XCTestCase {
 
     func testMotionProbeIsOffByDefault() {
         let app = XCUIApplication()
+        app.launchArguments += ["--ui-demo"]
         app.launch()
         app.buttons["Настройки"].tap()
         app.buttons["Диагностика"].tap()
@@ -166,6 +173,7 @@ final class PlayerUITests: XCTestCase {
 
     func testCityrayReportDoesNotAssumeVideoSupport() {
         let app = XCUIApplication()
+        app.launchArguments += ["--ui-demo"]
         app.launch()
         app.buttons["Настройки"].tap()
         app.buttons["Диагностика"].tap()
@@ -192,6 +200,7 @@ final class PlayerUITests: XCTestCase {
     func testKaraokePreviewPauseSeekAndMetrics() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-long-cues"]
+        app.launchArguments += ["--ui-demo"]
         app.launch()
         let open = app.buttons["karaoke.open"]
         XCTAssertTrue(open.waitForExistence(timeout: 10))
@@ -247,7 +256,6 @@ final class PlayerUITests: XCTestCase {
     func testYandexModeShowsAccountSetupWithoutStartingPlayback() {
         let app = XCUIApplication()
         app.launch()
-        app.buttons["Яндекс Музыка"].tap()
         XCTAssertTrue(app.staticTexts["Подключите аккаунт"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Пауза"].exists)
         app.buttons["Настроить подключение"].tap()

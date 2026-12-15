@@ -4,15 +4,18 @@ import PlaybackCore
 struct CatalogTrack {
     let recording: Recording
     let cover: URL?
+    var palette: ArtworkPalette? = nil
 }
 
 @MainActor
 final class TrackCatalog {
     enum Failure: LocalizedError {
-        case missing, limited, unavailable, incomplete
+        case missing, limited, unavailable, incomplete, denied, malformed
 
         var errorDescription: String? {
             switch self {
+            case .denied: return "Сервис отклонил доступ. Проверьте права."
+            case .malformed: return "Формат ответа изменился"
             case .missing: return "Синхронный текст для этой версии не найден. Можно открыть свой LRC."
             case .limited: return "Слишком много запросов. Повторите позже."
             case .unavailable: return "Сервис недоступен. Проверьте сеть и повторите."
@@ -50,6 +53,17 @@ final class TrackCatalog {
                 let version: String?
                 let durationMs: Int
                 let coverUri: String?
+                struct Colors: Decodable {
+                    let average: String?
+                    let accent: String?
+
+                    init(from decoder: Decoder) throws {
+                        let values = try? decoder.singleValueContainer().decode([String: String].self)
+                        average = values?["average"]
+                        accent = values?["accent"]
+                    }
+                }
+                let derivedColors: Colors?
                 let artists: [Artist]
                 let albums: [Album]
             }
@@ -68,18 +82,32 @@ final class TrackCatalog {
            image.host() == "avatars.yandex.net" {
             cover = image
         }
-        return CatalogTrack(recording: song, cover: cover)
+        let colors = item.derivedColors
+        return CatalogTrack(recording: song, cover: cover,
+                            palette: ArtworkPalette(average: colors?.average, accent: colors?.accent))
     }
 
     func lines(for song: Recording) async throws -> [TimedLine] {
         guard let request = song.request else { throw Failure.incomplete }
-        if let nextLookup, clock.now < nextLookup { throw Failure.limited }
+        if let nextLookup, clock.now < nextLookup {
+            guard clock.now.duration(to: nextLookup) <= .seconds(1) else { throw Failure.limited }
+            try await clock.sleep(until: nextLookup)
+        }
+        try Task.checkCancellation()
         nextLookup = clock.now.advanced(by: .seconds(1))
         let data = try await fetch(request, missing: .missing)
         try Task.checkCancellation()
-        let lines = try song.lyrics(from: data)
+        let lines: [TimedLine]
+        do { lines = try song.lyrics(from: data) }
+        catch { throw Failure.malformed }
         guard !lines.isEmpty else { throw Failure.missing }
         return lines
+    }
+
+    func coverData(_ url: URL) async throws -> Data {
+        guard url.scheme == "https", url.host() == "avatars.yandex.net", url.user == nil,
+              url.password == nil, url.port == nil, url.path.hasPrefix("/get-music-content/") else { throw Failure.incomplete }
+        return try await fetch(URLRequest(url: url, timeoutInterval: 8), missing: .missing)
     }
 
     private func fetch(_ request: URLRequest, missing: Failure) async throws -> Data {
@@ -89,10 +117,10 @@ final class TrackCatalog {
         switch http.statusCode {
         case 200:
             return try await Self.collect(bytes, expected: response.expectedContentLength)
+        case 401, 403: throw Failure.denied
         case 404: throw missing
         case 429:
-            let value = Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60
-            let seconds = value.isFinite ? max(60, min(value, 86_400)) : 60
+            let seconds = RetryDelay.seconds(http.value(forHTTPHeaderField: "Retry-After"))
             nextLookup = clock.now.advanced(by: .seconds(seconds))
             throw Failure.limited
         default: throw Failure.unavailable

@@ -32,13 +32,25 @@ final class PlayerModel {
         didSet { if oldValue != onlineLines { lyricsRevision = UUID() } }
     }
     private(set) var searchStatus = ""
-    var autoSearch = false {
+    let originalLyrics = YandexLyricsProvider()
+    var autoSearch = UserDefaults.standard.bool(forKey: "lrclib.optIn") {
         didSet {
+            UserDefaults.standard.set(autoSearch, forKey: "lrclib.optIn")
             onlineLines = []
             searchStatus = ""
             if importedTrackID == nil { offsetMS = 0 }
         }
     }
+    var lyricsLabel: String {
+        if mode == .demo {
+            if previewTrack != nil { return "LRCLIB · ручной таймер" }
+            return hasPreview ? "Свой LRC · ручной таймер" : "Демо"
+        }
+        if importedTrackID != nil && track != nil { return "Свой LRC" }
+        if !onlineLines.isEmpty { return networkSource == .yandex ? "Яндекс Музыка" : "LRCLIB" }
+        return autoSearch ? "Нет синхронного текста" : "Автопоиск выключен"
+    }
+    private var networkSource: LyricsSource = .none
     var hasOnlineLyrics: Bool { !onlineLines.isEmpty }
     var cover: URL? { mode == .demo ? previewTrack?.cover : remoteTrack?.cover }
     private var preview: [TimedLine] = [] {
@@ -95,6 +107,12 @@ final class PlayerModel {
         demoAnchor = PlaybackAnchor(positionMS: 0, durationMS: 24_000, isPaused: false, speed: 1, observedAt: clock.now)
         demoTimer = CardTimer(anchor: demoAnchor, at: clock.now, date: Date())
         hasToken = (try? TokenVault.read()) != nil
+        mode = .ynison
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains(where: { ["--ui-demo", "--ui-long-cues", "--carplay-demo", "--render-demo-video"].contains($0) }) {
+            mode = .demo
+        }
+        #endif
         #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--ui-long-cues") {
             try? openPreview("""
@@ -297,20 +315,39 @@ final class PlayerModel {
         }
         do {
             try await Task.sleep(for: .milliseconds(350))
-            let result = try await catalog.track(id: trackID)
+            let result: CatalogTrack
+            if let remoteTrack { result = remoteTrack }
+            else { result = try await catalog.track(id: trackID) }
             guard current(), let anchor = remoteAnchor else { return }
             remoteTrack = result
             artist = result.recording.artist
-            guard autoSearch, importedTrackID == nil else { return }
+            let source = LyricsSource.choose(local: importedTrackID != nil, original: originalLyrics.available, consent: autoSearch)
+            guard source == .yandex || source == .lrclib else { return }
             guard abs(result.recording.durationMS - anchor.durationMS) <= 2000 else {
                 searchStatus = "Длительность записи отличается. Выберите LRC вручную."
                 return
             }
+            if source == .yandex {
+                do {
+                    let lines = try await originalLyrics.lines(id: trackID)
+                    guard current(), importedTrackID == nil else { return }
+                    onlineLines = lines
+                    networkSource = .yandex
+                    searchStatus = ""
+                    return
+                } catch LyricsFailure.missing {
+                    guard current(), autoSearch, importedTrackID == nil else { return }
+                } catch {
+                    if current() { searchStatus = "Не удалось получить текст Яндекс Музыки" }
+                    return
+                }
+            }
             searchStatus = "Поиск в LRCLIB…"
             let lines = try await catalog.lines(for: result.recording)
             guard current(), autoSearch, importedTrackID == nil else { return }
+            networkSource = .lrclib
             onlineLines = lines
-            searchStatus = "Синхронный текст · LRCLIB"
+            searchStatus = ""
         } catch {
             guard current(), importedTrackID == nil else { return }
             searchStatus = (error as? TrackCatalog.Failure)?.errorDescription ?? "Не удалось получить данные записи"
@@ -336,6 +373,7 @@ final class PlayerModel {
         guard parsed.contains(where: { !$0.text.isEmpty }) else { throw ImportFailure.noTimestamps }
         onlineLines = []
         searchStatus = ""
+        recordingRevision = UUID()
         importedTrackID = trackID
         importedLines = parsed
         importedText = text

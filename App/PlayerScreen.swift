@@ -53,6 +53,9 @@ struct PlayerScreen: View {
 
                     if model.mode == .ynison {
                         sourceActions
+                        if model.track != nil {
+                            Text(model.lyricsLabel).font(.footnote.weight(.medium))
+                        }
                     } else {
                         Button("Найти текст", systemImage: "magnifyingglass") { showSearch = true }
                             .buttonStyle(.borderedProminent)
@@ -417,8 +420,12 @@ private struct SettingsScreen: View {
                     }
                 }
                 Section("Автопоиск текстов") {
+                    if !model.originalLyrics.available {
+                        Text("Оригинальные тексты Яндекс Музыки недоступны. Подключение Ynison даёт позицию трека.")
+                            .font(.footnote)
+                    }
                     Toggle("Искать в LRCLIB", isOn: Binding(get: { model.autoSearch }, set: { model.autoSearch = $0 }))
-                    Text("До закрытия приложения передавать в LRCLIB исполнителя, трек, альбом и длительность при смене записи. Локальный LRC имеет приоритет. Используйте тексты, на просмотр которых у вас есть права.")
+                    Text("До отключения или выхода из аккаунта передавать в LRCLIB исполнителя, трек, альбом и длительность при смене записи. Локальный LRC имеет приоритет. Используйте тексты, на просмотр которых у вас есть права.")
                         .font(.footnote)
                 }
                 Section("Библиотека LRC") {

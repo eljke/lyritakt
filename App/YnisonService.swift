@@ -113,8 +113,8 @@ final class YnisonService {
         switch response.statusCode {
         case 401, 403: return .unauthorized
         case 429:
-            let wait = Int(response.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60
-            return .throttled(min(600, max(30, wait)))
+            let wait = RetryDelay.seconds(response.value(forHTTPHeaderField: "Retry-After"))
+            return .throttled(wait)
         default: return .unavailable
         }
     }
