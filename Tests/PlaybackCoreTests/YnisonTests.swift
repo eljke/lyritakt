@@ -180,6 +180,48 @@ final class YnisonTests: XCTestCase {
         XCTAssertNil(state.playbackSourceID(preferred: nil, nowMS: 1_700_000_005_000, anyDevice: true))
     }
 
+    func testAccountTrackerInfersMotionFromSuccessivePausedPositions() throws {
+        let start = ContinuousClock().now
+        var tracker = YnisonWire.AccountPlaybackTracker()
+        let first = try pausedAccountFrame(position: 1000, version: 1, at: start)
+        let secondTime = start.advanced(by: .seconds(2))
+        let second = try pausedAccountFrame(position: 3000, version: 2, at: secondTime)
+        XCTAssertEqual(tracker.resolve(first)?.isPaused, true)
+        let inferred = try XCTUnwrap(tracker.resolve(second))
+        XCTAssertFalse(inferred.isPaused)
+        XCTAssertEqual(inferred.position(at: secondTime.advanced(by: .seconds(1))), 4000)
+        let duplicate = try pausedAccountFrame(position: 3000, version: 2, at: secondTime.advanced(by: .seconds(1)))
+        XCTAssertEqual(tracker.resolve(duplicate), inferred)
+        let stopped = try pausedAccountFrame(position: 3000, version: 3, at: secondTime.advanced(by: .seconds(2)))
+        XCTAssertEqual(tracker.resolve(stopped)?.isPaused, true)
+    }
+
+    func testAccountTrackerDoesNotInventMotionForStaticFramesOrSeeks() throws {
+        let start = ContinuousClock().now
+        var tracker = YnisonWire.AccountPlaybackTracker()
+        XCTAssertEqual(tracker.resolve(try pausedAccountFrame(position: 1000, version: 1, at: start))?.isPaused, true)
+        XCTAssertEqual(tracker.resolve(try pausedAccountFrame(position: 1000, version: 1, at: start.advanced(by: .seconds(2))))?.isPaused, true)
+        XCTAssertEqual(tracker.resolve(try pausedAccountFrame(position: 25000, version: 2, at: start.advanced(by: .seconds(3))))?.isPaused, true)
+        XCTAssertEqual(tracker.resolve(try pausedAccountFrame(position: 26000, version: 3, at: start.advanced(by: .seconds(4)), track: "12"))?.isPaused, true)
+        tracker.reset()
+        XCTAssertEqual(tracker.resolve(try pausedAccountFrame(position: 27000, version: 4, at: start.advanced(by: .seconds(5)), track: "12"))?.isPaused, true)
+    }
+
+    private func pausedAccountFrame(position: Int, version: Int, at time: ContinuousClock.Instant,
+                                    track: String = "11") throws -> YnisonWire.State {
+        let data = Data("""
+        {
+          "devices":[],
+          "player_state":{
+            "status":{"duration_ms":90000,"progress_ms":\(position),"paused":true,
+                      "version":{"timestamp_ms":\(version)}},
+            "player_queue":{"playable_list":[{"playable_id":"\(track)","playable_type":"TRACK"}]}
+          }
+        }
+        """.utf8)
+        return try YnisonWire.state(from: data, observedAt: time)
+    }
+
     func testPauseAndStalePositionStayStill() {
         let time = ContinuousClock().now
         let paused = PlaybackAnchor(positionMS: 1000, durationMS: 50_000, isPaused: true, speed: 1, observedAt: time)

@@ -130,6 +130,7 @@ final class PlayerModel {
     }
     private var networkNotBefore: ContinuousClock.Instant?
     private var activeSourceID: String?
+    private var accountPlaybackTracker = YnisonWire.AccountPlaybackTracker()
     private var terminal = false
 
     init() {
@@ -506,10 +507,14 @@ final class PlayerModel {
             }
             return
         }
-        guard let nextTrack = state.track, let anchor = state.anchor else {
+        let effectiveAnchor = anyPlaybackDevice ? accountPlaybackTracker.resolve(state) : state.anchor
+        guard let nextTrack = state.track, let anchor = effectiveAnchor else {
             clearTrack(discardImport: false)
-            remoteStatus = "Включите песню на iPhone"
+            remoteStatus = anyPlaybackDevice ? "Нет данных о воспроизведении" : "Включите песню на iPhone"
             return
+        }
+        if anyPlaybackDevice && state.anchor?.isPaused == true && !anchor.isPaused {
+            lastYnisonStateSummary += "\nВоспроизведение определено по изменению позиции"
         }
         if track?.id == nextTrack.id, activeSourceID == chosenID, let previous = remoteAnchor {
             guard anchor.observedAt >= previous.observedAt else { return }
@@ -537,7 +542,7 @@ final class PlayerModel {
         remoteAnchor = anchor
         motionProbe.recordRemoteFrame()
         if anyPlaybackDevice {
-            remoteStatus = anchor.isPaused ? "Пауза · любое устройство" : "Данные Яндекс Музыки · любое устройство"
+            remoteStatus = anchor.isPaused ? "Пауза · по данным Яндекс Музыки" : "Играет · любое устройство"
         } else if state.activeID == nil {
             remoteStatus = anchor.isPaused ? "Пауза · по данным Яндекс Музыки" : "Играет · по данным Яндекс Музыки"
         } else {
@@ -549,6 +554,7 @@ final class PlayerModel {
         if track != nil || activeSourceID != nil { recordingRevision = UUID() }
         track = nil
         remoteAnchor = nil
+        accountPlaybackTracker.reset()
         clearOnlineData()
         activeSourceID = nil
         if discardImport { discardLyrics() }

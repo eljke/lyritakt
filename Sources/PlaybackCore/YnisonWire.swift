@@ -97,6 +97,62 @@ public enum YnisonWire {
         }
     }
 
+    // Only used in the opt-in account-wide mode. Paused snapshots are
+    // extrapolated only after observed progress consistent with playback.
+    public struct AccountPlaybackTracker {
+        private var previous: State?
+        private var inferred: PlaybackAnchor?
+
+        public init() {}
+
+        public mutating func reset() {
+            previous = nil
+            inferred = nil
+        }
+
+        public mutating func resolve(_ state: State) -> PlaybackAnchor? {
+            guard let track = state.track, let anchor = state.anchor, anchor.isValid else {
+                reset()
+                return nil
+            }
+            defer { previous = state }
+            guard anchor.isPaused else {
+                inferred = nil
+                return anchor
+            }
+            guard let prior = previous, prior.track?.id == track.id,
+                  prior.activeID == state.activeID, prior.statusDeviceID == state.statusDeviceID,
+                  let old = prior.anchor, old.isPaused,
+                  old.durationMS == anchor.durationMS,
+                  anchor.positionMS < anchor.durationMS else {
+                inferred = nil
+                return anchor
+            }
+            let elapsed = old.observedAt.duration(to: anchor.observedAt)
+            let parts = elapsed.components
+            let elapsedMS = Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
+            let advance = Double(anchor.positionMS - old.positionMS)
+            let expected = elapsedMS * anchor.speed
+
+            if elapsedMS >= 750, elapsedMS <= 45_000, advance >= 500,
+               abs(advance - expected) <= max(350, expected * 0.25) {
+                let corrected = PlaybackAnchor(positionMS: anchor.positionMS, durationMS: anchor.durationMS,
+                                               isPaused: false, speed: anchor.speed, observedAt: anchor.observedAt)
+                inferred = corrected
+                return corrected
+            }
+            // Duplicate snapshots do not confirm continued playback or renew
+            // freshness. A new status version or discontinuity ends inference.
+            if advance == 0, prior.statusTimestampMS == state.statusTimestampMS,
+               let inferred, !inferred.isStale(at: anchor.observedAt),
+               inferred.position(at: anchor.observedAt) < inferred.durationMS {
+                return inferred
+            }
+            inferred = nil
+            return anchor
+        }
+    }
+
     public static func redirect(from data: Data) throws -> Redirect {
         let object = try checkedObject(data)
         guard let host = object["host"] as? String, validHost(host),
