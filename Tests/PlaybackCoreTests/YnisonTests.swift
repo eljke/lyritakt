@@ -41,6 +41,47 @@ final class YnisonTests: XCTestCase {
         XCTAssertEqual(state.anchor?.position(at: anchorTime.advanced(by: .seconds(2))), 9000)
     }
 
+    func testProductionRedirectAndStateUseSnakeCase() throws {
+        let redirect = try YnisonWire.redirect(from: Data(
+            #"{"host":"node.music.yandex.ru","redirect_ticket":"fixture","session_id":"123"}"#.utf8
+        ))
+        let request = try YnisonWire.socketRequest(token: "synthetic-token", deviceID: "observer", redirect: redirect)
+        XCTAssertEqual(request.url?.host, "node.music.yandex.ru")
+        let time = ContinuousClock().now
+        let state = try YnisonWire.state(from: Data("""
+        {
+          "timestamp_ms":"1700000005000",
+          "active_device_id_optional":"phone",
+          "devices":[{"info":{"device_id":"phone","type":"IOS"}},
+                     {"info":{"device_id":"offline","type":3},"is_offline":true},
+                     {"info":{"device_id":"browser","type":"WEB"}}],
+          "player_state":{
+            "status":{"duration_ms":"90000","progress_ms":"3000","playback_speed":1.5,
+                      "version":{"timestamp_ms":"1700000001000"}},
+            "player_queue":{"playable_list":[{"playable_id":"11","playable_type":"TRACK","title":"Fixture"}]}
+          }
+        }
+        """.utf8), observedAt: time)
+        XCTAssertEqual(state.devices.count, 3)
+        XCTAssertEqual(state.activeID, "phone")
+        XCTAssertEqual(state.phoneID(preferred: nil), "phone")
+        XCTAssertNil(state.phoneID(preferred: "offline"))
+        XCTAssertEqual(state.track?.id, "11")
+        XCTAssertEqual(state.anchor?.position(at: time.advanced(by: .seconds(2))), 12000)
+    }
+
+    func testProductionIdleStateKeepsDeviceWithoutInventingAnActivePlayer() throws {
+        let state = try YnisonWire.state(from: Data("""
+        {
+          "devices":[{"info":{"device_id":"phone","type":"IOS"}}],
+          "player_state":{"status":{"paused":true}}
+        }
+        """.utf8), observedAt: ContinuousClock().now)
+        XCTAssertEqual(state.phoneID(preferred: nil), "phone")
+        XCTAssertNil(state.activeID)
+        XCTAssertNil(state.anchor)
+    }
+
     func testAmbiguousAccountRequiresDeviceSelection() throws {
         let state = try YnisonWire.state(from: fixture(extraDevices: #", {"info":{"deviceId":"tablet","type":"IOS"}}"#),
                                          observedAt: ContinuousClock().now)
