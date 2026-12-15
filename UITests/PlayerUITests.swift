@@ -115,12 +115,10 @@ final class PlayerUITests: XCTestCase {
         link.tap()
         let start = app.buttons["Собрать видео"]
         XCTAssertTrue(start.waitForExistence(timeout: 5))
-        XCTAssertFalse(start.isEnabled)
-        let parked = app.switches["video.parked"].firstMatch
-        XCTAssertTrue(parked.waitForExistence(timeout: 5))
-        parked.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: start)
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed)
+        XCTAssertTrue(start.isEnabled)
+        XCTAssertFalse(app.switches["video.parked"].exists)
+        XCTAssertFalse(app.switches["Парковка"].exists)
+        XCTAssertFalse(app.staticTexts["Автомобиль в P, стояночный тормоз включён"].exists)
         start.tap()
         XCTAssertTrue(app.staticTexts["video.ready"].waitForExistence(timeout: 45))
         let first = app.staticTexts["video.cue"]

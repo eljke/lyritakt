@@ -5,7 +5,6 @@ import SwiftUI
 struct ParkedVideoScreen: View {
     @Environment(\.scenePhase) private var phase
     let model: PlayerModel
-    @State private var confirmed = false
     @State private var session = ParkedVideoSession()
 
     var body: some View {
@@ -51,21 +50,12 @@ struct ParkedVideoScreen: View {
                     Text(session.status).font(.footnote)
                     Button("Завершить показ", role: .destructive) { session.stop() }
                         .buttonStyle(.bordered)
-                    Text("Только на стоянке. Закройте показ перед началом движения. Блокировка iPhone завершит сеанс.")
+                    Text("Блокировка iPhone завершит показ.")
                         .font(.footnote)
                 } else {
-                    Text("Только на стоянке").font(.title2.bold())
-                    Text("Сначала проверьте нейтральный ролик. Для автомобиля используйте только штатный AirPlay Video с системным запретом видео в движении. При сомнении оставьте видео на iPhone.")
-                    HStack {
-                        Text("Автомобиль в P, стояночный тормоз включён")
-                        Spacer()
-                        Toggle("Парковка", isOn: $confirmed)
-                            .labelsHidden()
-                            .fixedSize()
-                            .accessibilityIdentifier("video.parked")
-                    }
+                    Text("Для пассажиров").font(.title2.bold())
+                    Text("Сначала текст появится на iPhone. Для показа на другом экране выберите его в AirPlay. Доступность экрана определяет система.")
                     Button("Собрать видео") { session.begin(model) }
-                        .disabled(!confirmed || phase != .active)
                         .buttonStyle(.borderedProminent)
                     if !session.status.isEmpty { Text(session.status).foregroundStyle(.secondary) }
                     Text("Видео без звука, до 15 минут и 600 меток. В демо таймер запускается вручную. В режиме Яндекс Музыки нужен актуальный источник Ynison с текстом.")
@@ -80,12 +70,8 @@ struct ParkedVideoScreen: View {
         .task(id: source) {
             if let source { await session.follow(model, source: source) }
         }
-        .onChange(of: session.armed) { _, armed in
-            if !armed { confirmed = false }
-        }
         .onChange(of: phase) { _, value in
             if value == .background {
-                confirmed = false
                 session.stop("Показ завершён при переходе в фон")
             }
         }
