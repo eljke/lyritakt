@@ -110,6 +110,7 @@ struct KaraokePreviewScreen: View {
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             .ignoresSafeArea()
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.palette)
         .preferredColorScheme(.dark)
         .fileExporter(isPresented: $exporting, document: exportDocument, contentType: .json,
                       defaultFilename: "LyriTakt-diagnostics") { result in

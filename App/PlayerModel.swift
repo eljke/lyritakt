@@ -131,6 +131,11 @@ final class PlayerModel {
             [01:00.00]Test cue C
             [01:50.00]Test cue D
             """)
+            if let variant = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--palette-") }) {
+                let base = ["--palette-warm": "#ef5020", "--palette-cool": "#207fff"][variant]
+                let track = Recording(title: "Тест цвета", artist: "Синтетический пример", album: "Demo", durationMS: 120000)
+                openSong(CatalogTrack(recording: track, cover: nil, palette: ArtworkPalette(average: base, accent: base)), lines: preview)
+            }
         }
         #endif
     }

@@ -53,6 +53,9 @@ struct PlayerScreen: View {
                         }
                     }
 
+                    if model.mode == .demo, model.hasPreview {
+                        Text(model.lyricsLabel).font(.footnote.weight(.medium))
+                    }
                     if model.mode == .ynison {
                         sourceActions
                         NavigationLink {

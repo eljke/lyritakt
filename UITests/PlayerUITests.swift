@@ -253,6 +253,26 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 5))
     }
 
+    func testAutomaticPaletteKeepsTheSameTimedCue() {
+        for theme in ["warm", "cool", "neutral"] {
+            let app = XCUIApplication()
+            app.launchArguments += ["--ui-long-cues", "--palette-" + theme]
+            app.launch()
+            let open = app.buttons["karaoke.open"]
+            XCTAssertTrue(open.waitForExistence(timeout: 10))
+            open.tap()
+            let current = app.staticTexts["karaoke.current"]
+            XCTAssertTrue(current.waitForExistence(timeout: 10))
+            XCTAssertEqual(current.label, "Test cue A")
+            XCTAssertTrue(app.buttons["Оформление караоке"].exists)
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = "Palette " + theme
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            app.terminate()
+        }
+    }
+
     func testYandexModeShowsAccountSetupWithoutStartingPlayback() {
         let app = XCUIApplication()
         app.launch()
