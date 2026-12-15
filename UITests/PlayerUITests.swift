@@ -95,6 +95,38 @@ final class PlayerUITests: XCTestCase {
         check(playback, "none")
     }
 
+    func testParkedVideoRendersTimedLyrics() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-long-cues"]
+        app.launch()
+        app.buttons["Настройки"].tap()
+        app.buttons["Диагностика"].tap()
+        let link = app.buttons["Видео с текстом"]
+        if !link.isHittable { app.swipeUp() }
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        let start = app.buttons["Собрать видео"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertFalse(start.isEnabled)
+        app.switches["video.parked"].firstMatch.tap()
+        start.tap()
+        XCTAssertTrue(app.staticTexts["video.ready"].waitForExistence(timeout: 45))
+        let first = app.staticTexts["video.cue"]
+        XCTAssertEqual(first.label, "Test cue A")
+        app.buttons["Запустить таймер"].tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Test cue B"), object: first)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 15), .completed)
+        app.buttons["Приостановить таймер"].tap()
+        XCTAssertTrue(app.buttons["Запустить таймер"].waitForExistence(timeout: 5))
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Timed H264 preview on iPhone simulator"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        app.buttons["Завершить показ"].tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertFalse(start.isEnabled)
+    }
+
     func testVideoProbePreparesLocalMovie() {
         let app = XCUIApplication()
         app.launch()

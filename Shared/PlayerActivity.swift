@@ -18,6 +18,8 @@ struct PlayerActivity: ActivityAttributes {
         var artist: String
         var playback: Playback
         var lyrics: Lyrics? = nil
+        var timer: ClosedRange<Date>? = nil
+        var manual: Bool? = nil
     }
 
     static var labLyricsEnabled: Bool {

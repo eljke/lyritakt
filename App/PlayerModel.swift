@@ -72,6 +72,7 @@ final class PlayerModel {
     private(set) var track: YnisonWire.Track?
     private(set) var artist = ""
     private(set) var remoteAnchor: PlaybackAnchor?
+    private var demoTimer: CardTimer?
     private(set) var demoAnchor: PlaybackAnchor
     private(set) var importedTrackID: String?
     private(set) var offsetMS = 0
@@ -92,6 +93,7 @@ final class PlayerModel {
 
     init() {
         demoAnchor = PlaybackAnchor(positionMS: 0, durationMS: 24_000, isPaused: false, speed: 1, observedAt: clock.now)
+        demoTimer = CardTimer(anchor: demoAnchor, at: clock.now, date: Date())
         hasToken = (try? TokenVault.read()) != nil
         #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--ui-long-cues") {
@@ -149,6 +151,7 @@ final class PlayerModel {
     func setDemo(position: Int, paused: Bool) {
         demoAnchor = PlaybackAnchor(positionMS: min(max(0, position), demoDuration), durationMS: demoDuration,
                                     isPaused: paused, speed: 1, observedAt: clock.now)
+        demoTimer = CardTimer(anchor: demoAnchor, at: clock.now, date: Date())
     }
 
     func setOffset(_ value: Int) {
@@ -346,13 +349,18 @@ final class PlayerModel {
 
     func activityState(forceStale: Bool) -> PlayerActivity.ContentState {
         let now = clock.now
-        guard !forceStale, let anchor,
-              mode == .demo || (track != nil && !anchor.isStale(at: now)) else {
-            return .init(title: "", artist: "", playback: .disconnected)
+        guard !forceStale, let anchor, anchor.isValid,
+              mode == .demo || (track != nil && !anchor.isStale(at: now)),
+              position(at: now) < anchor.durationMS else {
+            return .init(title: "", artist: "", playback: .disconnected, manual: mode == .demo)
         }
         var state = PlayerActivity.ContentState(
             title: Self.bounded(title), artist: Self.bounded(mode == .demo ? "" : artist),
             playback: anchor.isPaused ? .paused : (mode == .demo ? .demo : .playing))
+        if mode == .demo {
+            state.manual = true
+            if let demoTimer { state.timer = demoTimer.start...demoTimer.end }
+        }
         let position = self.position(at: now)
         if PlayerActivity.labLyricsEnabled, position < anchor.durationMS,
            let window = LRC.window(in: lines, at: position + offsetMS) {

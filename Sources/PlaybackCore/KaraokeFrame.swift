@@ -30,8 +30,7 @@ public struct KaraokeFrame: Equatable, Sendable {
                   adjustedPositionMS: position, cueProgress: 0)
         }
 
-        guard let anchor, anchor.durationMS > 0, anchor.durationMS <= 604_800_000,
-              anchor.speed.isFinite, anchor.speed >= 0, anchor.speed <= 16,
+        guard let anchor, anchor.isValid,
               anchor.observedAt <= now, anchor.observedAt.duration(to: now) < freshness
         else { return empty(.disconnected) }
 

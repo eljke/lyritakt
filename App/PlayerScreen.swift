@@ -45,8 +45,10 @@ struct PlayerScreen: View {
                         LabActivityInspector(enabled: $cardEnabled)
                     }
 
-                    TimelineView(.periodic(from: .now, by: 0.2)) { _ in
-                        playback(at: model.clock.now)
+                    if !showKaraoke {
+                        TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                            playback(at: model.clock.now)
+                        }
                     }
 
                     if model.mode == .ynison {
@@ -137,6 +139,19 @@ struct PlayerScreen: View {
         .onChange(of: model.hasToken) { _, available in
             if !available { model.motionProbe.stop(reason: "Доступ к Ynison отключён") }
         }
+        #if targetEnvironment(simulator)
+        .task(id: scenePhase) {
+            guard scenePhase == .active, ProcessInfo.processInfo.arguments.contains("--carplay-demo") else { return }
+            model.setDemo(position: 0, paused: false)
+            cardEnabled = true
+            for _ in 0..<4 {
+                do { try await Task.sleep(for: .seconds(23)) }
+                catch { return }
+                guard cardEnabled else { return }
+                model.setDemo(position: 0, paused: false)
+            }
+        }
+        #endif
         .task(id: connection) {
             if connection != nil { await model.observe() }
         }
@@ -152,7 +167,9 @@ struct PlayerScreen: View {
             guard cardEnabled else { await activity.stop(); return }
             guard cardRunning else {
                 if PlayerActivity.labLyricsEnabled { await activity.stop() }
-                else { try? await activity.publish(model.activityState(forceStale: true), start: false) }
+                else if model.mode == .demo {
+                    _ = try? await activity.publish(model.activityState(forceStale: false), start: false)
+                }
                 return
             }
             let deadline = model.clock.now.advanced(by: .seconds(120))
@@ -164,7 +181,7 @@ struct PlayerScreen: View {
                 }
                 do {
                     model.motionProbe.expireIfNeeded()
-                    if !running && !model.motionProbe.canObserveInBackground { return }
+                    if !running && (model.mode == .demo || !model.motionProbe.canObserveInBackground) { return }
                     let validity = model.activityValidity(inBackground: !running)
                     let submitted = try await activity.publish(
                         model.activityState(forceStale: !running && validity <= .zero),
@@ -187,7 +204,8 @@ struct PlayerScreen: View {
     private func playback(at time: ContinuousClock.Instant) -> some View {
         let position = model.position(at: time)
         let stale = model.mode == .ynison && (!running || model.remoteAnchor?.isStale(at: time) == true)
-        let index = LRC.currentIndex(in: model.lines, at: position + model.offsetMS)
+        let frame = KaraokeFrame.make(lines: model.lines, anchor: model.anchor, offsetMS: model.offsetMS,
+                                      at: time, freshness: model.mode == .demo ? .seconds(86_400) : .seconds(45))
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 16) {
                 AsyncImage(url: model.cover) { phase in
@@ -238,7 +256,11 @@ struct PlayerScreen: View {
                     ProgressView(value: Double(position), total: Double(anchor.durationMS))
                         .accessibilityLabel("Позиция воспроизведения")
                 }
-                if !model.lines.isEmpty { lyricCard(index: index) }
+                if frame.phase == .finished {
+                    Text("Трек завершён").foregroundStyle(.secondary)
+                } else if frame.phase != .disconnected && frame.phase != .noLyrics {
+                    lyricCard(index: frame.index)
+                }
                 if model.mode == .demo && model.hasPreview {
                     Text("Запустите таймер вместе с треком. Ползунком можно подстроить позицию.")
                         .font(.footnote)
@@ -418,7 +440,7 @@ private struct SettingsScreen: View {
                             .font(.footnote)
                     } else {
                         Toggle("Включить Live Activity", isOn: $cardEnabled)
-                        Text("Название, исполнитель и статус. Текст в обычной сборке отключён. Для обновлений держите приложение открытым.")
+                        Text("В «Демо» таймер продолжает отсчёт по времени iPhone. Для Яндекс Музыки показано последнее состояние плеера до истечения срока актуальности.")
                             .font(.footnote)
                     }
                 }

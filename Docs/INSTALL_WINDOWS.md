@@ -4,13 +4,18 @@
 
 ## IPA и контрольная сумма
 
-1. Скачайте IPA и SHA256SUMS.txt из [GitHub Releases](https://github.com/eljke/lyritakt/releases). Если используете [GitHub Actions](https://github.com/eljke/lyritakt/actions/workflows/ios.yml), откройте успешный запуск и скачайте артефакт **LyriTakt-unsigned**. Внутри ZIP находятся `LyriTakt-unsigned.ipa` и `SHA256SUMS.txt`. Срок хранения — 14 дней. Для скачивания артефакта Actions войдите в GitHub.
-2. Откройте PowerShell в распакованной папке и сравните строки хеша без учёта регистра.
+1. Из [предварительного релиза](https://github.com/eljke/lyritakt/releases/tag/v0.10.0-beta.1) скачайте в одну папку `LyriTakt-unsigned.ipa`, `SHA256SUMS.txt` и `build-manifest.json`. Для проверки самого видеовыхода можно начать с [сценария без установки](PARKED_TEST.md).
+2. Откройте PowerShell в папке загрузки и проверьте файлы до подписи.
 
 ```powershell
-(Get-FileHash .\LyriTakt-unsigned.ipa -Algorithm SHA256).Hash
-Get-Content .\SHA256SUMS.txt
+$expected = (Get-Content .\SHA256SUMS.txt -First 1).Split(' ')[0]
+$actual = (Get-FileHash .\LyriTakt-unsigned.ipa -Algorithm SHA256).Hash
+$manifest = Get-Content .\build-manifest.json -Raw | ConvertFrom-Json
+if ($actual -ne $expected -or $manifest.sha256 -ne $actual) { throw "IPA SHA-256 mismatch" }
+if ($manifest.version -ne "0.10.0" -or $manifest.build -ne "14" -or $manifest.syntheticVideoDecoded -ne $true) { throw "Unexpected build" }
 ```
+
+Если есть ошибка, не устанавливайте файл. После локальной подписи SHA-256 изменится. Манифест описывает результаты CI. Внешнее видео и физический CarPlay ещё требуют проверки.
 
 ## AltStore Classic
 

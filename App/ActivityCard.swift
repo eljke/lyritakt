@@ -27,7 +27,12 @@ final class ActivityCard {
         }
         let duration = ttl.components
         let seconds = Double(duration.seconds) + Double(duration.attoseconds) / 1e18
-        let expiry = now.addingTimeInterval(seconds)
+        let expiry: Date
+        if !lab && state.manual == true {
+            expiry = state.timer?.upperBound ?? now.addingTimeInterval(state.playback == .paused ? 3600 : 45)
+        } else {
+            expiry = now.addingTimeInterval(seconds)
+        }
         let activity = Activity<PlayerActivity>.activities.first {
             $0.activityState != .ended && $0.activityState != .dismissed
         }
