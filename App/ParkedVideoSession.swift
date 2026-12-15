@@ -114,7 +114,6 @@ final class ParkedVideoSession {
                     return
                 }
                 external = video.isExternalPlaybackActive
-                if video.currentItem?.status == .failed { stop("Не удалось воспроизвести видео"); return }
                 let actual = video.currentTime().seconds * 1000
                 let drift = abs(actual - Double(target.positionMS))
                 let canCorrect = lastCorrection.map { $0.duration(to: now) >= .milliseconds(750) } ?? true
@@ -130,7 +129,7 @@ final class ParkedVideoSession {
                 }
                 cue = target.window.current.flatMap { $0.isEmpty ? nil : $0 } ?? "♪"
                 if player == nil { player = video }
-                status = external ? "Внешний маршрут активен. Проверьте экран автомобиля." : "Локальный показ на iPhone"
+                status = external ? "Внешний маршрут активен. Проверьте экран автомобиля." : "Показ на iPhone. Если в AirPlay нет видеоприёмника, автомобильный экран недоступен."
                 try await Task.sleep(for: .milliseconds(150))
             }
         } catch {
