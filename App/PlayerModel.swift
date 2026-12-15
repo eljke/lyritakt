@@ -474,22 +474,25 @@ final class PlayerModel {
         let phones = state.devices.filter(\.isIOS)
         knownIOSCount = phones.count
         devices = phones.filter(\.isOnline)
-        let chosenID = state.phoneID(preferred: preferredPhone.nonEmpty)
+        let chosenID = state.playbackPhoneID(preferred: preferredPhone.nonEmpty,
+                                            nowMS: Int(Date().timeIntervalSince1970 * 1000))
+        let age = state.statusAgeMS.map { String($0 / 1000) + " с" } ?? "—"
+        let position = state.anchor.map { String($0.positionMS / 1000) + "/" + String($0.durationMS / 1000) + " с" } ?? "—"
+        let paused = state.anchor.map { $0.isPaused ? "пауза" : "играет" } ?? "—"
+        let source = ["iOS": "iOS", "other": "другое", "unknown": "не в списке", "missing": "нет"][state.statusSource] ?? "—"
+        lastYnisonStateSummary += "\nАвтор статуса: \(source) · возраст: \(age) · \(position) · \(paused) · источник: \(chosenID == nil ? "не подтверждён" : (state.activeID == nil ? "по статусу" : "активный"))"
+        if let candidate = state.track, !candidate.title.isEmpty {
+            lastYnisonStateSummary += "\nТрек в очереди: \(Self.bounded(candidate.title))"
+        }
         guard let chosenID else {
             clearTrack(discardImport: false)
-            if devices.isEmpty {
-                remoteStatus = "Включите песню в Яндекс Музыке на iPhone"
-            } else if preferredPhone.isEmpty {
+            if state.activeID != nil {
+                remoteStatus = "Сейчас играет другое устройство"
+            } else if devices.count > 1 && preferredPhone.isEmpty {
                 remoteStatus = "Выберите iPhone в настройках"
             } else {
-                remoteStatus = "Выбранный iPhone недоступен"
+                remoteStatus = "Включите песню в Яндекс Музыке"
             }
-            return
-        }
-        guard chosenID == state.activeID else {
-            clearTrack(discardImport: false)
-            remoteStatus = state.activeID?.nonEmpty == nil
-                ? "Включите песню в Яндекс Музыке" : "Сейчас играет другое устройство"
             return
         }
         guard let nextTrack = state.track, let anchor = state.anchor else {
@@ -522,7 +525,11 @@ final class PlayerModel {
         track = nextTrack
         remoteAnchor = anchor
         motionProbe.recordRemoteFrame()
-        remoteStatus = anchor.isPaused ? "Пауза на iPhone" : "Играет на iPhone"
+        if state.activeID == nil {
+            remoteStatus = anchor.isPaused ? "Пауза · по данным Яндекс Музыки" : "Играет · по данным Яндекс Музыки"
+        } else {
+            remoteStatus = anchor.isPaused ? "Пауза на iPhone" : "Играет на iPhone"
+        }
     }
 
     private func clearTrack(discardImport: Bool = true) {

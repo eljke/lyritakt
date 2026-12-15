@@ -133,6 +133,35 @@ final class YnisonTests: XCTestCase {
         XCTAssertNotNil(state.anchor)
     }
 
+    func testOfflinePhoneCanBeResolvedFromFreshStatusWithoutActiveID() throws {
+        let state = try statusFixture()
+        XCTAssertEqual(state.statusSource, "iOS")
+        XCTAssertEqual(state.statusAgeMS, 4_000)
+        XCTAssertEqual(state.playbackPhoneID(preferred: nil, nowMS: 1_700_000_005_000), "phone")
+        XCTAssertEqual(state.playbackPhoneID(preferred: "phone", nowMS: 1_700_000_005_000), "phone")
+        XCTAssertNil(state.playbackPhoneID(preferred: "other", nowMS: 1_700_000_005_000))
+        XCTAssertNil(state.playbackPhoneID(preferred: nil, nowMS: 1_700_001_005_000))
+    }
+
+    func testFallbackRejectsOtherAuthorStaleTrackAndExplicitOtherActiveDevice() throws {
+        let now = 1_700_000_005_000
+        XCTAssertNil(try statusFixture(author: "head-unit").playbackPhoneID(preferred: nil, nowMS: now))
+        XCTAssertNil(try statusFixture(author: "unknown").playbackPhoneID(preferred: nil, nowMS: now))
+        XCTAssertNil(try statusFixture(updated: 1_699_999_800_000).playbackPhoneID(preferred: nil, nowMS: now))
+        XCTAssertNil(try statusFixture(active: "head-unit").playbackPhoneID(preferred: nil, nowMS: now))
+        XCTAssertEqual(try statusFixture(active: "phone").playbackPhoneID(preferred: nil, nowMS: now), "phone")
+    }
+
+    private func statusFixture(author: String = "phone", updated: Int = 1_700_000_001_000,
+                               active: String = "") throws -> YnisonWire.State {
+        let data = String(decoding: fixture(), as: UTF8.self)
+            .replacingOccurrences(of: #""activeDeviceIdOptional":"head-unit""#, with: #""activeDeviceIdOptional":"\#(active)""#)
+            .replacingOccurrences(of: #"{"info":{"deviceId":"phone","type":"IOS"}}"#, with: #"{"info":{"deviceId":"phone","type":"IOS"},"isOffline":true}"#)
+            .replacingOccurrences(of: #""version":{"timestampMs":"1700000001000"}"#,
+                                  with: #""version":{"timestampMs":"\#(updated)","deviceId":"\#(author)"}"#)
+        return try YnisonWire.state(from: Data(data.utf8), observedAt: ContinuousClock().now)
+    }
+
     func testPauseAndStalePositionStayStill() {
         let time = ContinuousClock().now
         let paused = PlaybackAnchor(positionMS: 1000, durationMS: 50_000, isPaused: true, speed: 1, observedAt: time)

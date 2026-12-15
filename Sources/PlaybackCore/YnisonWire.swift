@@ -37,6 +37,42 @@ public enum YnisonWire {
         public let anchor: PlaybackAnchor?
         public let queueItemCount: Int
         public let hasStatus: Bool
+        public let statusDeviceID: String?
+        public let statusTimestampMS: Int?
+        public let frameTimestampMS: Int?
+
+        public var statusSource: String {
+            guard let statusDeviceID else { return "missing" }
+            guard let device = devices.first(where: { $0.id == statusDeviceID }) else { return "unknown" }
+            return device.isIOS ? "iOS" : "other"
+        }
+
+        public var statusAgeMS: Int? {
+            guard let frameTimestampMS, let statusTimestampMS,
+                  statusTimestampMS > 0, frameTimestampMS >= statusTimestampMS else { return nil }
+            return frameTimestampMS - statusTimestampMS
+        }
+
+        // The status author is weaker evidence than an explicit active device.
+        // Never use it to override a different active device or an explicit selection.
+        public func playbackPhoneID(preferred: String?, nowMS: Int) -> String? {
+            if let activeID {
+                guard preferred == nil || preferred == activeID,
+                      devices.contains(where: { $0.id == activeID && $0.isIOS }) else { return nil }
+                return activeID
+            }
+            guard let source = statusDeviceID, preferred == nil || preferred == source,
+                  devices.contains(where: { $0.id == source && $0.isIOS }),
+                  track != nil, let anchor, let age = statusAgeMS,
+                  let frame = frameTimestampMS, nowMS > 0, frame > 0,
+                  abs(Double(nowMS) - Double(frame)) <= 120_000 else { return nil }
+            if anchor.isPaused {
+                guard age <= 90_000 else { return nil }
+            } else {
+                guard age <= anchor.durationMS, anchor.positionMS < anchor.durationMS else { return nil }
+            }
+            return source
+        }
 
         public var activeDeviceKnown: Bool {
             guard let activeID else { return false }
@@ -148,9 +184,15 @@ public enum YnisonWire {
         let reportedIndex = queue?.wire("currentPlayableIndex", "current_playable_index")
         let index = integer(reportedIndex) ?? (reportedIndex == nil ? 0 : -1)
         let track = list.indices.contains(index) ? parseTrack(list[index]) : nil
-        let anchor = player.flatMap { parseAnchor($0, frameMS: integer(object.wire("timestampMs", "timestamp_ms")), observedAt: observedAt) }
+        let status = player?["status"] as? [String: Any]
+        let version = status?["version"] as? [String: Any]
+        let frameMS = integer(object.wire("timestampMs", "timestamp_ms"))
+        let sourceID = (version?.wire("deviceId", "device_id") as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let statusMS = integer(version?.wire("timestampMs", "timestamp_ms"))
+        let anchor = player.flatMap { parseAnchor($0, frameMS: frameMS, observedAt: observedAt) }
         return State(devices: devices, activeID: activeID, track: track, anchor: anchor,
-                     queueItemCount: list.count, hasStatus: player?["status"] is [String: Any])
+                     queueItemCount: list.count, hasStatus: status != nil,
+                     statusDeviceID: sourceID, statusTimestampMS: statusMS, frameTimestampMS: frameMS)
     }
 
     private static func parseTrack(_ item: [String: Any]) -> Track? {
