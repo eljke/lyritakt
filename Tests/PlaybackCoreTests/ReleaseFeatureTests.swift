@@ -4,6 +4,17 @@ import XCTest
 final class ReleaseFeatureTests: XCTestCase {
     let now = Date(timeIntervalSince1970: 0)
 
+    func testLateResultsAreBoundToOnePlaybackSession() {
+        let session = UUID(), revision = UUID()
+        let current = RecordingRequest(session: session, revision: revision, trackID: "42", consent: true)
+        XCTAssertTrue(current.accepts(session: session, revision: revision, trackID: "42", consent: true))
+        XCTAssertFalse(current.accepts(session: session, revision: UUID(), trackID: "42", consent: true))
+        XCTAssertFalse(current.accepts(session: UUID(), revision: revision, trackID: "42", consent: true))
+        XCTAssertFalse(current.accepts(session: session, revision: revision, trackID: nil, consent: true))
+        XCTAssertFalse(current.accepts(session: session, revision: revision, trackID: "43", consent: true))
+        XCTAssertFalse(current.accepts(session: session, revision: revision, trackID: "42", consent: false))
+    }
+
     func testPriorityAndConsent() {
         XCTAssertEqual(LyricsSource.choose(local: true, original: true, consent: true), .local)
         XCTAssertEqual(LyricsSource.choose(local: false, original: true, consent: true), .yandex)

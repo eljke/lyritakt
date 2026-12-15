@@ -23,8 +23,10 @@ struct PlayerScreen: View {
     private var running: Bool { scenePhase != .background }
     private var observing: Bool { running || model.motionProbe.canObserveInBackground }
     private var connection: UUID? { observing && model.mode == .ynison && model.hasToken ? model.connectionID : nil }
-    private var artistRequest: String? {
-        running ? connection.flatMap { id in model.track.map { "\(id)/\($0.id)/\(model.recordingRevision)" } } : nil
+    private var artistRequest: RecordingRequest? {
+        guard running, let connection, let track = model.track else { return nil }
+        return RecordingRequest(session: connection, revision: model.recordingRevision,
+                                trackID: track.id, consent: model.autoSearch)
     }
     private var cardRunning: Bool {
         PlayerActivity.labLyricsEnabled ? scenePhase == .active : observing
@@ -159,10 +161,8 @@ struct PlayerScreen: View {
         .task(id: connection) {
             if connection != nil { await model.observe() }
         }
-        .task(id: artistRequest.map { $0 + String(model.autoSearch) }) {
-            if artistRequest != nil, let trackID = model.track?.id {
-                await model.loadRecording(for: trackID)
-            }
+        .task(id: artistRequest) { [artistRequest] in
+            if let artistRequest { await model.loadRecording(for: artistRequest) }
         }
         .onChange(of: cardRunning) { _, active in
             if PlayerActivity.labLyricsEnabled && !active { cardEnabled = false }

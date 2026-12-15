@@ -124,8 +124,6 @@ final class PlayerModel {
         if ProcessInfo.processInfo.arguments.contains(where: { ["--ui-demo", "--ui-long-cues", "--carplay-demo", "--render-demo-video"].contains($0) }) {
             mode = .demo
         }
-        #endif
-        #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--ui-long-cues") {
             try? openPreview("""
             [00:00.00]Test cue A
@@ -201,6 +199,7 @@ final class PlayerModel {
     func eraseLibrary() throws {
         try library.removeAll()
         discardLyrics()
+        recordingRevision = UUID()
     }
 
     func saveToken(_ input: String) throws {
@@ -317,16 +316,16 @@ final class PlayerModel {
         }
     }
 
-    func loadRecording(for trackID: String) async {
-        let session = connectionID
-        let sourceID = activeSourceID
-        let revision = recordingRevision
+    func loadRecording(for request: RecordingRequest) async {
+        let trackID = request.trackID
         func current() -> Bool {
-            !Task.isCancelled && session == connectionID && sourceID == activeSourceID &&
-                recordingRevision == revision && track?.id == trackID
+            !Task.isCancelled && request.accepts(session: connectionID, revision: recordingRevision,
+                                                trackID: track?.id, consent: autoSearch)
         }
+        guard current(), onlineLines.isEmpty else { return }
         do {
             try await Task.sleep(for: .milliseconds(350))
+            guard current() else { return }
             let result: CatalogTrack
             if let remoteTrack { result = remoteTrack }
             else { result = try await catalog.track(id: trackID) }

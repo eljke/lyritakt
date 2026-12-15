@@ -1,5 +1,22 @@
 import Foundation
 
+public struct RecordingRequest: Equatable, Sendable {
+    private let session, revision: UUID
+    public let trackID: String
+    private let consent: Bool
+
+    public init(session: UUID, revision: UUID, trackID: String, consent: Bool) {
+        self.session = session
+        self.revision = revision
+        self.trackID = trackID
+        self.consent = consent
+    }
+
+    public func accepts(session: UUID, revision: UUID, trackID: String?, consent: Bool) -> Bool {
+        self.session == session && self.revision == revision && self.trackID == trackID && self.consent == consent
+    }
+}
+
 public enum LyricsSource: Equatable, Sendable {
     case local, yandex, lrclib, none
 
