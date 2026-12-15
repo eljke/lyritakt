@@ -23,7 +23,7 @@ public struct ArtworkPalette: Equatable, Sendable {
 
     public let background, highlight: RGB
     public var contrast: Double { (highlight.luminance + 0.05) / (background.luminance + 0.05) }
-    public static let neutral = ArtworkPalette(base: RGB(0x24406a), tint: RGB(0x54f3df))
+    public static let neutral = ArtworkPalette(base: RGB(0x24406a), tint: RGB(0x24f3df))
 
     private init(base: RGB, tint: RGB) {
         background = base.blend(0.33, floor: 0.03)

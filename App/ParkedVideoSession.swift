@@ -14,12 +14,14 @@ final class ParkedVideoSession {
     private var session = UUID()
 
     struct Source: Equatable {
+        let palette: ArtworkPalette
         let recording: UUID
         let lyrics: UUID
         let duration: Int
         let offset: Int
 
         @MainActor init(_ model: PlayerModel) {
+            palette = model.palette
             recording = model.recordingRevision
             lyrics = model.lyricsRevision
             duration = model.anchor?.durationMS ?? 0
@@ -65,7 +67,7 @@ final class ParkedVideoSession {
         }
         status = "Готовим кадры по меткам LRC…"
         do {
-            let url = try await ProbeMovie.make(timeline: timeline)
+            let url = try await ProbeMovie.make(timeline: timeline, palette: source.palette)
             guard !Task.isCancelled, session == id, Source(model) == source, model.clock.now < deadline else {
                 try? FileManager.default.removeItem(at: url)
                 if session == id && model.clock.now >= deadline { stop("Время показа истекло") }
@@ -102,6 +104,10 @@ final class ParkedVideoSession {
                 }
                 if video.currentItem == nil {
                     video.replaceCurrentItem(with: AVPlayerItem(url: url))
+                }
+                if video.status == .failed || video.currentItem?.status == .failed {
+                    stop("Не удалось воспроизвести видео. Проверьте маршрут и повторите показ.")
+                    return
                 }
                 if external && !video.isExternalPlaybackActive {
                     stop("Внешний маршрут отключён")

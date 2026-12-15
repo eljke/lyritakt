@@ -53,6 +53,11 @@ struct PlayerScreen: View {
 
                     if model.mode == .ynison {
                         sourceActions
+                        NavigationLink {
+                            ParkedVideoScreen(model: model)
+                        } label: {
+                            Label("Видео на стоянке", systemImage: "airplayvideo")
+                        }
                         if model.track != nil {
                             Text(model.lyricsLabel).font(.footnote.weight(.medium))
                         }
@@ -75,13 +80,8 @@ struct PlayerScreen: View {
             .background {
                 ZStack {
                     Color(uiColor: .systemBackground)
-                    LinearGradient(colors: [.orange.opacity(colorScheme == .dark ? 0.16 : 0.09), .clear],
+                    LinearGradient(colors: [model.palette.background.color.opacity(colorScheme == .dark ? 1 : 0.1), .clear],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
-                    if let cover = model.cover {
-                        AsyncImage(url: cover) { image in
-                            image.resizable().scaledToFill().blur(radius: 80).opacity(0.18)
-                        } placeholder: { Color.clear }
-                    }
                 }
                 .ignoresSafeArea()
             }
@@ -155,6 +155,7 @@ struct PlayerScreen: View {
             }
         }
         #endif
+        .task(id: model.cover) { await model.loadArtwork() }
         .task(id: connection) {
             if connection != nil { await model.observe() }
         }
@@ -211,9 +212,9 @@ struct PlayerScreen: View {
                                       at: time, freshness: model.mode == .demo ? .seconds(86_400) : .seconds(45))
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 16) {
-                AsyncImage(url: model.cover) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
+                Group {
+                    if let image = model.artwork?.image {
+                        Image(uiImage: image).resizable().scaledToFill()
                     } else {
                         ZStack {
                             LinearGradient(colors: [Color.indigo, Color.purple, Color.orange],
@@ -296,6 +297,7 @@ struct PlayerScreen: View {
             if let index, !lines[index].text.isEmpty {
                 Text(lines[index].text)
                     .font(.title2.weight(.bold))
+                    .foregroundStyle(colorScheme == .dark ? model.palette.highlight.color : Color.primary)
                     .accessibilityLabel("Текущая строка. \(lines[index].text)")
             } else {
                 Text(index == nil ? "До первой строки" : "Инструментальный фрагмент")

@@ -52,7 +52,19 @@ final class PlayerModel {
     }
     private var networkSource: LyricsSource = .none
     var hasOnlineLyrics: Bool { !onlineLines.isEmpty }
-    var cover: URL? { mode == .demo ? previewTrack?.cover : remoteTrack?.cover }
+    private var visualTrack: CatalogTrack? { mode == .demo ? previewTrack : remoteTrack }
+    private var cachedArtwork: Artwork?
+    var cover: URL? { visualTrack?.cover }
+    var artwork: Artwork? { cachedArtwork?.url == cover ? cachedArtwork : nil }
+    var palette: ArtworkPalette { visualTrack?.palette ?? artwork?.fallback ?? .neutral }
+
+    func loadArtwork() async {
+        guard let url = cover else { cachedArtwork = nil; return }
+        guard artwork == nil, let data = try? await catalog.coverData(url), !Task.isCancelled else { return }
+        let result = await Artwork.decode(data, url: url, sample: visualTrack?.palette == nil)
+        guard !Task.isCancelled, url == cover else { return }
+        cachedArtwork = result
+    }
     private var preview: [TimedLine] = [] {
         didSet { if oldValue != preview { lyricsRevision = UUID() } }
     }

@@ -4,10 +4,11 @@ import UniformTypeIdentifiers
 import UIKit
 
 private enum KaraokeTheme: String, CaseIterable {
-    case midnight, graphite, highContrast
+    case automatic, midnight, graphite, highContrast
 
     var title: String {
         switch self {
+        case .automatic: return "Обложка"
         case .midnight: return "Синий"
         case .graphite: return "Графит"
         case .highContrast: return "Контрастный"
@@ -16,7 +17,7 @@ private enum KaraokeTheme: String, CaseIterable {
 
     var topColor: Color {
         switch self {
-        case .midnight: return Color(red: 0.09, green: 0.14, blue: 0.24)
+        case .automatic, .midnight: return Color(red: 0.09, green: 0.14, blue: 0.24)
         case .graphite: return Color(white: 0.15)
         case .highContrast: return .black
         }
@@ -61,7 +62,8 @@ struct KaraokePreviewScreen: View {
     @State private var exportDocument: KaraokeMetricsDocument?
     @State private var exporting = false
     @State private var exportError: String?
-    @AppStorage("karaoke.theme") private var theme: KaraokeTheme = .midnight
+    @AppStorage("karaoke.theme") private var theme: KaraokeTheme = .automatic
+    private var accent: Color { theme == .automatic ? model.palette.highlight.color : theme.accent }
     @AppStorage("karaoke.textScale") private var textScale: KaraokeTextScale = .normal
     @AppStorage("karaoke.showPrevious") private var showPrevious = true
     @AppStorage("karaoke.showNext") private var showNext = true
@@ -104,7 +106,7 @@ struct KaraokePreviewScreen: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            LinearGradient(colors: [theme.topColor, .black],
+            LinearGradient(colors: [theme == .automatic ? model.palette.background.color : theme.topColor, .black],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             .ignoresSafeArea()
         }
@@ -184,14 +186,14 @@ struct KaraokePreviewScreen: View {
             }
             Text(currentText(value))
                 .font(.system(size: lyricSize * textScale.factor, weight: .bold, design: .rounded))
-                .foregroundStyle(value.phase == .singing ? Color.white : Color.secondary)
+                .foregroundStyle(value.phase == .singing ? (theme == .automatic ? accent : Color.white) : Color.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("karaoke.current")
                 .id(value.index)
             if showProgress, value.phase == .singing {
                 ProgressView(value: value.cueProgress)
-                    .tint(theme.accent)
+                    .tint(accent)
                     .frame(maxWidth: 260)
                     .accessibilityLabel("Прогресс интервала строки")
             }

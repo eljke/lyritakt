@@ -14,7 +14,7 @@ enum ProbeMovie {
         }
     }
 
-    static func make(timeline: VideoTimeline? = nil) async throws -> URL {
+    static func make(timeline: VideoTimeline? = nil, palette: ArtworkPalette = .neutral) async throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("lt-video-\(UUID().uuidString).mp4")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
@@ -73,7 +73,7 @@ enum ProbeMovie {
                   let pixel else { throw Failure.buffer }
             CVPixelBufferLockBaseAddress(pixel, [])
             if let window = timeline?.window(at: time) {
-                guard autoreleasepool(invoking: { draw(window, pixel: pixel, width: width, height: height) }) else {
+                guard autoreleasepool(invoking: { draw(window, palette: palette, pixel: pixel, width: width, height: height) }) else {
                     CVPixelBufferUnlockBaseAddress(pixel, [])
                     throw Failure.buffer
                 }
@@ -106,14 +106,14 @@ enum ProbeMovie {
         return url
     }
 
-    private static func draw(_ window: LyricWindow, pixel: CVPixelBuffer, width: Int, height: Int) -> Bool {
+    private static func draw(_ window: LyricWindow, palette: ArtworkPalette, pixel: CVPixelBuffer, width: Int, height: Int) -> Bool {
         guard let address = CVPixelBufferGetBaseAddress(pixel),
               let ctx = CGContext(data: address, width: width, height: height, bitsPerComponent: 8,
                                   bytesPerRow: CVPixelBufferGetBytesPerRow(pixel), space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)
         else { return false }
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        ctx.setFillColor(red: 0.035, green: 0.067, blue: 0.135, alpha: 1)
+        ctx.setFillColor(red: palette.background.red, green: palette.background.green, blue: palette.background.blue, alpha: 1)
         ctx.fill(bounds)
         ctx.translateBy(x: 0, y: CGFloat(height))
         ctx.scaleBy(x: 1, y: -1)
@@ -126,7 +126,7 @@ enum ProbeMovie {
             style.lineBreakMode = .byWordWrapping
             let string = String(value.prefix(200)).replacingOccurrences(of: "\n", with: " ") as NSString
             let limit: CGFloat = primary ? 240 : 90
-            let color = primary ? UIColor(red: 0.39, green: 0.93, blue: 0.88, alpha: 1) : UIColor(white: 0.79, alpha: 1)
+            let color = primary ? UIColor(red: palette.highlight.red, green: palette.highlight.green, blue: palette.highlight.blue, alpha: 1) : UIColor(white: 0.79, alpha: 1)
             for point in stride(from: size, through: 28, by: -2) {
                 let attributes: [NSAttributedString.Key: Any] = [
                     .paragraphStyle: style, .foregroundColor: color,

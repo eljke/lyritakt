@@ -45,7 +45,7 @@ struct ParkedVideoScreen: View {
                                 .frame(width: 48, height: 48)
                                 .accessibilityLabel("Выбрать видеовыход AirPlay")
                         }
-                    } else {
+                    } else if !model.lines.isEmpty {
                         ProgressView()
                     }
                     Text(session.status).font(.footnote)
