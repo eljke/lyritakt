@@ -2,10 +2,14 @@ import ActivityKit
 import PlaybackCore
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 @MainActor
 struct PlayerScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var wide: Bool { verticalSizeClass == .compact && !typeSize.isAccessibilitySize }
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = PlayerModel()
@@ -14,69 +18,90 @@ struct PlayerScreen: View {
     @State private var showSettings = false
     @State private var showSearch = false
     @State private var showPreview = false
+    @State private var showKaraoke = false
     @State private var showImporter = false
     @State private var importTrackID: String?
     @State private var errorText: String?
 
     private var running: Bool { scenePhase != .background }
-    private var connection: UUID? { running && model.mode == .ynison && model.hasToken ? model.connectionID : nil }
-    private var artistRequest: String? { connection.flatMap { id in model.track.map { "\(id)/\($0.id)" } } }
-    private var cardState: PlayerActivity.ContentState {
-        model.activityState(forceStale: !running)
+    private var observing: Bool { running || model.motionProbe.canObserveInBackground }
+    private var connection: UUID? { observing && model.mode == .ynison && model.hasToken ? model.connectionID : nil }
+    private var artistRequest: RecordingRequest? {
+        guard running, let connection, let track = model.track else { return nil }
+        return RecordingRequest(session: connection, revision: model.recordingRevision,
+                                trackID: track.id, consent: model.autoSearch)
+    }
+    private var cardRunning: Bool {
+        PlayerActivity.labLyricsEnabled ? scenePhase == .active : observing
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: wide ? 14 : 22) {
                     Picker("Источник", selection: $model.mode) {
                         ForEach(PlayerModel.Mode.allCases) { mode in
                             Text(mode.label).tag(mode)
                         }
                     }
                     .pickerStyle(.segmented)
+                    .accessibilityLabel("Источник песни")
 
-                    TimelineView(.periodic(from: .now, by: 0.2)) { _ in
-                        playback(at: model.clock.now)
+                    #if targetEnvironment(simulator)
+                    if ProcessInfo.processInfo.arguments.contains("--activity-inspector") {
+                        LabActivityInspector(enabled: $cardEnabled)
                     }
+                    #endif
 
-                    if model.mode == .ynison {
-                        sourceActions
-                    } else {
-                        Button("Найти текст", systemImage: "magnifyingglass") { showSearch = true }
-                            .buttonStyle(.borderedProminent)
-                        HStack {
-                            Button("Свой LRC", systemImage: "doc.text") { showPreview = true }
-                            Spacer()
-                            if model.hasPreview {
-                                Button("Вернуть демо") { model.closePreview() }
+                    if model.hasSong {
+                        if !showKaraoke {
+                            TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                                playback(at: model.clock.now)
                             }
                         }
+                        if !model.lines.isEmpty {
+                            NavigationLink {
+                                ParkedVideoScreen(model: model)
+                            } label: {
+                                Label("Текст на внешнем экране", systemImage: "airplayvideo")
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    } else {
+                        welcome
                     }
+                    if model.mode == .ynison { sourceActions }
+                    if model.mode == .manual { manualActions }
                 }
                 .padding()
-                .frame(maxWidth: 620)
+                .frame(maxWidth: wide ? 860 : 620)
                 .frame(maxWidth: .infinity)
             }
             .background {
                 ZStack {
                     Color(uiColor: .systemBackground)
-                    LinearGradient(colors: [.orange.opacity(colorScheme == .dark ? 0.16 : 0.09), .clear],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    if let cover = model.cover {
-                        AsyncImage(url: cover) { image in
-                            image.resizable().scaledToFill().blur(radius: 80).opacity(0.18)
-                        } placeholder: { Color.clear }
+                    if model.hasSong {
+                        LinearGradient(colors: [model.palette.background.color.opacity(colorScheme == .dark ? 1 : 0.1), .clear],
+                                       startPoint: .top, endPoint: .bottom)
                     }
                 }
                 .ignoresSafeArea()
             }
             .navigationTitle("LyriTakt")
             .toolbar {
+                if !model.lines.isEmpty {
+                    Button("Караоке", systemImage: "music.mic") {
+                        showKaraoke = true
+                    }
+                    .accessibilityIdentifier("karaoke.open")
+                }
                 Button("Настройки", systemImage: "gearshape") {
                     showSettings = true
                 }
             }
+        }
+        .fullScreenCover(isPresented: $showKaraoke) {
+            KaraokePreviewScreen(model: model)
         }
         .sheet(isPresented: $showSearch) {
             RecordingSearch(model: model)
@@ -92,51 +117,94 @@ struct PlayerScreen: View {
             defer { self.importTrackID = nil }
             do {
                 try model.importLyrics(from: result.get(), for: importTrackID)
+            } catch CocoaError.userCancelled {
+                return
             } catch PlayerModel.ImportFailure.changedTrack {
-                errorText = "Трек успел смениться. Выберите LRC для текущего трека"
+                errorText = "Песня сменилась. Выберите файл заново."
             } catch PlayerModel.ImportFailure.noTimestamps {
-                errorText = "В файле нет строк с временными метками"
+                errorText = "Укажите время начала каждой строки."
             } catch {
-                errorText = "Откройте LRC в UTF-8 размером до 512 КБ"
+                errorText = "Не удалось прочитать файл. Выберите текст до 512 КБ."
             }
         }
-        .alert("Не удалось выполнить действие", isPresented: Binding(
+        .alert("LyriTakt", isPresented: Binding(
             get: { errorText != nil }, set: { if !$0 { errorText = nil } }
         )) {
             Button("Закрыть", role: .cancel) { errorText = nil }
         } message: {
             Text(errorText ?? "")
         }
-        .onChange(of: running) { _, isRunning in
-            if !isRunning { model.suspend() }
+        .onChange(of: observing) { _, isObserving in
+            if !isObserving { model.suspend() }
         }
+        .onChange(of: scenePhase) { _, phase in
+            model.motionProbe.expireIfNeeded()
+            if phase == .active { model.resumeAfterUnlock() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            model.resumeAfterUnlock()
+        }
+        .onChange(of: model.mode) { _, _ in model.motionProbe.stop(reason: "Источник изменён") }
+        .onChange(of: model.hasToken) { _, available in
+            if !available { model.motionProbe.stop(reason: "Доступ к Ynison отключён") }
+        }
+        #if targetEnvironment(simulator)
+        .task(id: scenePhase) {
+            guard scenePhase == .active, ProcessInfo.processInfo.arguments.contains("--carplay-demo") else { return }
+            model.setDemo(position: 0, paused: false)
+            cardEnabled = true
+            for _ in 0..<4 {
+                do { try await Task.sleep(for: .seconds(23)) }
+                catch { return }
+                guard cardEnabled else { return }
+                model.setDemo(position: 0, paused: false)
+            }
+        }
+        #endif
+        .task(id: model.cover) { await model.loadArtwork() }
         .task(id: connection) {
             if connection != nil { await model.observe() }
         }
-        .task(id: artistRequest.map { $0 + String(model.autoSearch) }) {
-            if artistRequest != nil, let trackID = model.track?.id {
-                await model.loadRecording(for: trackID)
-            }
+        .task(id: artistRequest) { [artistRequest] in
+            if let artistRequest { await model.loadRecording(for: artistRequest) }
         }
-        .task(id: cardEnabled) {
-            if cardEnabled {
-                do { try await activity.publish(cardState, start: true) }
-                catch {
-                    errorText = "Проверьте разрешение на эфиры для приложения в настройках iPhone"
-                    cardEnabled = false
+        .onChange(of: cardRunning) { _, active in
+            if PlayerActivity.labLyricsEnabled && !active { cardEnabled = false }
+        }
+        .task(id: [cardEnabled, cardRunning]) {
+            guard cardEnabled else { await activity.stop(); return }
+            guard cardRunning else {
+                if PlayerActivity.labLyricsEnabled { await activity.stop() }
+                else if model.usesTimer {
+                    _ = try? await activity.publish(model.activityState(forceStale: false), start: false)
                 }
-            } else {
-                await activity.stop()
+                return
             }
-        }
-        .onChange(of: cardState) { _, state in
-            if cardEnabled {
-                Task { try? await activity.publish(state, start: false) }
-            }
-        }
-        .onChange(of: model.remoteAnchor?.observedAt) { _, _ in
-            if cardEnabled && running {
-                Task { try? await activity.publish(cardState, start: false) }
+            let deadline = model.clock.now.advanced(by: .seconds(120))
+            var start = true
+            while !Task.isCancelled {
+                if PlayerActivity.labLyricsEnabled && model.clock.now >= deadline {
+                    cardEnabled = false
+                    return
+                }
+                do {
+                    model.motionProbe.expireIfNeeded()
+                    if !running && (model.usesTimer || !model.motionProbe.canObserveInBackground) { return }
+                    let validity = model.activityValidity(inBackground: !running)
+                    let submitted = try await activity.publish(
+                        model.activityState(forceStale: !running && validity <= .zero),
+                        start: start && running,
+                        validFor: validity)
+                    if submitted { model.motionProbe.recordActivitySubmission() }
+                    start = false
+                    try await Task.sleep(for: .milliseconds(PlayerActivity.labLyricsEnabled ? 250 : (running ? 1000 : 2000)))
+                } catch is CancellationError {
+                    return
+                } catch {
+                    errorText = "Разрешите эфиры в настройках iPhone."
+                    cardEnabled = false
+                    return
+                }
             }
         }
     }
@@ -144,62 +212,76 @@ struct PlayerScreen: View {
     private func playback(at time: ContinuousClock.Instant) -> some View {
         let position = model.position(at: time)
         let stale = model.mode == .ynison && (!running || model.remoteAnchor?.isStale(at: time) == true)
-        let index = LRC.currentIndex(in: model.lines, at: position + model.offsetMS)
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 16) {
-                AsyncImage(url: model.cover) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        ZStack {
-                            LinearGradient(colors: [Color.indigo, Color.purple, Color.orange],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                            Image(systemName: "waveform").font(.largeTitle).foregroundStyle(.white)
+        let frame = KaraokeFrame.make(lines: model.lines, anchor: model.anchor, offsetMS: model.offsetMS,
+                                      at: time, freshness: model.usesTimer ? .seconds(86_400) : .seconds(45))
+        let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+                          : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+        return layout {
+            VStack(alignment: .leading, spacing: wide ? 6 : 14) {
+                HStack(spacing: 16) {
+                    Group {
+                        if let image = model.artwork?.image {
+                            Image(uiImage: image).resizable().scaledToFill()
+                        } else {
+                            ZStack {
+                                model.palette.background.color
+                                Image(systemName: "waveform").font(.largeTitle).foregroundStyle(.white)
+                            }
+                        }
+                    }
+                    .frame(width: wide ? 52 : 76, height: wide ? 52 : 76)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.title)
+                            .font(.title2.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        if !model.byline.isEmpty {
+                            Text(model.byline).foregroundStyle(.secondary)
+                        }
+                        if model.mode == .ynison {
+                            Label(stale ? "Обновляем песню…" : model.remoteStatus, systemImage: stale ? "clock" : "iphone")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
-                .frame(width: 76, height: 76)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(model.title)
-                        .font(.title2.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    if !model.byline.isEmpty {
-                        Text(model.byline).foregroundStyle(.secondary)
+
+                if let anchor = model.anchor, !stale {
+                    if model.usesTimer {
+                        Slider(value: Binding(
+                            get: { Double(position) },
+                            set: { model.setDemo(position: Int($0), paused: anchor.isPaused) }
+                        ), in: 0...Double(anchor.durationMS))
+                        .accessibilityLabel("Позиция таймера")
+                        Text(Duration.milliseconds(position).formatted(.time(pattern: .minuteSecond)))
+                            .monospacedDigit()
+                            .font(.caption)
+                        ViewThatFits(in: .horizontal) {
+                            HStack { demoControls(position: position, paused: anchor.isPaused) }
+                            VStack(alignment: .leading) { demoControls(position: position, paused: anchor.isPaused) }
+                        }
+                        .buttonStyle(.bordered)
+                    } else {
+                        ProgressView(value: Double(position), total: Double(anchor.durationMS))
+                            .accessibilityLabel("Позиция воспроизведения")
                     }
-                    if model.mode == .ynison {
-                        Label(stale ? "Данные устарели" : model.remoteStatus, systemImage: stale ? "clock" : "iphone")
-                            .font(.subheadline)
+                    if !model.lines.isEmpty && (model.mode == .ynison || model.lyricsLabel == "LRCLIB") {
+                        Text(model.lyricsLabel).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if model.mode == .manual && anchor.isPaused && position == 0 {
+                        Text("Запустите таймер вместе с песней.")
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
             }
-
-            if let anchor = model.anchor, !stale {
-                if model.mode == .demo {
-                    Slider(value: Binding(
-                        get: { Double(position) },
-                        set: { model.setDemo(position: Int($0), paused: anchor.isPaused) }
-                    ), in: 0...Double(anchor.durationMS))
-                    .accessibilityLabel("Позиция таймера")
-                    Text(Duration.milliseconds(position).formatted(.time(pattern: .minuteSecond)))
-                        .monospacedDigit()
-                        .font(.caption)
-                    ViewThatFits(in: .horizontal) {
-                        HStack { demoControls(position: position, paused: anchor.isPaused) }
-                        VStack(alignment: .leading) { demoControls(position: position, paused: anchor.isPaused) }
-                    }
-                    .buttonStyle(.bordered)
-                } else {
-                    ProgressView(value: Double(position), total: Double(anchor.durationMS))
-                        .accessibilityLabel("Позиция воспроизведения")
-                }
-                if !model.lines.isEmpty { lyricCard(index: index) }
-                if model.mode == .demo && model.hasPreview {
-                    Text("Запустите таймер вместе с треком. Ползунком можно подстроить позицию.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !stale {
+                if frame.phase == .finished {
+                    Text("Песня закончилась").foregroundStyle(.secondary)
+                } else if frame.phase != .disconnected && frame.phase != .noLyrics {
+                    lyricCard(index: frame.index)
                 }
             }
         }
@@ -228,9 +310,10 @@ struct PlayerScreen: View {
             if let index, !lines[index].text.isEmpty {
                 Text(lines[index].text)
                     .font(.title2.weight(.bold))
+                    .foregroundStyle(colorScheme == .dark ? model.palette.highlight.color : Color.primary)
                     .accessibilityLabel("Текущая строка. \(lines[index].text)")
             } else {
-                Text(index == nil ? "До первой строки" : "Инструментальный фрагмент")
+                Text(index == nil ? "Вступление" : "Проигрыш")
                     .foregroundStyle(.secondary)
             }
             if lines.indices.contains(upcoming), !lines[upcoming].text.isEmpty {
@@ -245,47 +328,100 @@ struct PlayerScreen: View {
             insertion: .move(edge: .bottom).combined(with: .opacity),
             removal: .move(edge: .top).combined(with: .opacity)
         ))
-        .frame(maxWidth: .infinity, minHeight: 140, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: wide ? 108 : 140, alignment: .leading)
         .clipped()
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: index)
         .padding(22)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
     }
 
+    private var welcome: some View {
+        VStack(spacing: 12) {
+            if model.mode == .manual {
+                Image(systemName: "text.quote").font(.largeTitle).foregroundStyle(.secondary)
+                Text("Текст песни").font(.title2.bold())
+                Text("Вставьте ссылку на песню или найдите её по названию. Таймер вы запускаете сами.")
+                    .foregroundStyle(.secondary)
+            } else if model.hasToken {
+                Image(systemName: "iphone").font(.largeTitle).foregroundStyle(.secondary)
+                Text(model.remoteStatus).font(.headline)
+            } else {
+                Image(systemName: "music.note").font(.largeTitle).foregroundStyle(.secondary)
+                Text("Подключите Яндекс Музыку").font(.title2.bold())
+                Text("Текст будет следовать за песней на iPhone. Для подключения нужен отдельный ключ доступа.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.top, 24)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var manualActions: some View {
+        VStack(spacing: 14) {
+            Button("Найти текст", systemImage: "magnifyingglass") { showSearch = true }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            Button("Загрузить текст", systemImage: "doc.badge.plus") { showPreview = true }
+            if model.hasPreview {
+                Button("Закрыть песню") { model.closePreview() }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     @ViewBuilder
     private var sourceActions: some View {
         if let track = model.track {
-            Button(model.importedTrackID == track.id ? "Заменить LRC" : "Открыть LRC для этого трека", systemImage: "doc.badge.plus") {
+            if model.lines.isEmpty {
+                if !model.autoSearch {
+                    SearchConsent(model: model)
+                } else if model.searchStatus.isEmpty || model.searchStatus == "Ищем текст…" {
+                    ProgressView("Ищем текст…")
+                } else {
+                    Text(model.searchStatus).foregroundStyle(.secondary)
+                    Button("Повторить поиск") { model.retryLyrics() }
+                }
+            } else {
+                Stepper(value: Binding(get: { model.offsetMS }, set: { model.setOffset($0) }), in: -5000...5000, step: 250) {
+                    Text("Сдвиг текста \(Double(model.offsetMS) / 1000, format: .number.precision(.fractionLength(2))) с")
+                }
+                if model.offsetMS != 0 {
+                    Button("Сбросить сдвиг") { model.setOffset(0) }
+                }
+            }
+            Button(model.importedTrackID == track.id ? "Заменить текст" : "Загрузить текст", systemImage: "doc.badge.plus") {
                 importTrackID = track.id
                 showImporter = true
             }
-            .buttonStyle(.borderedProminent)
-            if !model.searchStatus.isEmpty {
-                Text(model.searchStatus).font(.footnote)
-            }
-            if !model.libraryMessage.isEmpty {
-                Text(model.libraryMessage).font(.footnote)
-            }
-            if model.importedTrackID != track.id && !model.hasOnlineLyrics {
-                Text("Выберите LRC именно для этой записи. Текст и поправка сохранятся на iPhone для следующих прослушиваний.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } else {
-                Stepper(value: Binding(get: { model.offsetMS }, set: { model.setOffset($0) }), in: -5000...5000, step: 250) {
-                    Text("Поправка \(Double(model.offsetMS) / 1000, format: .number.precision(.fractionLength(2))) с")
-                }
-                if model.offsetMS != 0 {
-                    Button("Сбросить поправку") { model.setOffset(0) }
-                }
-            }
-        } else if model.hasToken {
-            Button("Подключиться заново", systemImage: "arrow.clockwise") { model.reconnect() }
-            if model.devices.count > 1 {
-                Button("Выбрать iPhone", systemImage: "iphone") { showSettings = true }
-            }
+            if !model.libraryMessage.isEmpty { Text(model.libraryMessage).font(.footnote) }
         } else {
-            Button("Настроить подключение", systemImage: "person.crop.circle") { showSettings = true }
-                .buttonStyle(.borderedProminent)
+            VStack(spacing: 14) {
+                if model.hasToken {
+                    Button("Подключиться снова") { model.reconnect() }
+                    Button("Выбрать iPhone") { showSettings = true }
+                } else {
+                    Button("Подключить") { showSettings = true }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                    Button("Найти текст вручную") { model.mode = .manual; showSearch = true }
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+}
+
+private struct SearchConsent: View {
+    @Bindable var model: PlayerModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Искать текст автоматически", isOn: $model.autoSearch)
+            Text("LRCLIB получит название песни, исполнителя, альбом и длительность. Поиск работает до отключения или выхода из аккаунта.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 }
@@ -303,37 +439,37 @@ private struct SettingsScreen: View {
         NavigationStack {
             Form {
                 NavigationLink("Диагностика") { DiagnosticsScreen(model: model) }
-                Section("Доступ к Яндекс Музыке") {
+                Section("Яндекс Музыка") {
                     if model.hasToken {
                         Text(model.remoteStatus)
-                        Button("Переподключиться") { model.reconnect(); dismiss() }
-                        Button("Удалить токен", role: .destructive) {
+                        Button("Подключиться снова") { model.reconnect(); dismiss() }
+                        Button("Выйти", role: .destructive) {
                             do {
                                 try model.logout()
                                 cardEnabled = false
                                 message = ""
                             } catch {
-                                message = "Не удалось удалить токен из Связки ключей"
+                                message = "Не удалось удалить ключ из Связки ключей"
                             }
                         }
                     } else {
-                        SecureField("OAuth-токен", text: $token)
+                        SecureField("Ключ доступа", text: $token)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .privacySensitive()
-                        Button("Сохранить токен") {
+                        Button("Подключить") {
                             do {
                                 try model.saveToken(token)
                                 token = ""
                                 dismiss()
                             } catch TokenVault.Failure.invalidToken {
-                                message = "Проверьте формат токена"
+                                message = "Проверьте формат ключа"
                             } catch {
-                                message = "Не удалось сохранить токен в Связке ключей"
+                                message = "Не удалось сохранить ключ в Связке ключей"
                             }
                         }
                         .disabled(token.isEmpty)
-                        Text("Вход в Яндекс Музыку на iPhone не передаёт сюда токен. Для автоматической синхронизации нужен разрешённый доступ к Ynison. Без токена используйте «Демо → Найти текст».")
+                        Text("Вход в Яндекс Музыку не даёт доступ автоматически. Если у вас нет ключа, выберите «Вручную». Ключ хранится в Связке ключей iPhone.")
                             .font(.footnote)
                     }
                     if !message.isEmpty { Text(message).foregroundStyle(.red) }
@@ -341,7 +477,7 @@ private struct SettingsScreen: View {
                 if !model.devices.isEmpty {
                     Section("Устройство воспроизведения") {
                         Picker("iPhone", selection: Binding(get: { model.preferredPhone }, set: { model.choosePhone($0) })) {
-                            Text("Авто при одном iOS-устройстве").tag("")
+                            Text("Автоматически").tag("")
                             ForEach(model.devices) { device in
                                 Text(device.title.isEmpty ? "iOS-устройство \(device.id.suffix(4))" : device.title).tag(device.id)
                             }
@@ -351,16 +487,16 @@ private struct SettingsScreen: View {
                         }
                     }
                 }
-                Section("Автопоиск текстов") {
-                    Toggle("Искать в LRCLIB", isOn: Binding(get: { model.autoSearch }, set: { model.autoSearch = $0 }))
-                    Text("До закрытия приложения передавать в LRCLIB исполнителя, трек, альбом и длительность при смене записи. Локальный LRC имеет приоритет. Используйте тексты, на просмотр которых у вас есть права.")
+                Section("Тексты") {
+                    SearchConsent(model: model)
+                    Text("Тексты из Яндекс Музыки пока недоступны. Загруженные вами тексты используются в первую очередь.")
                         .font(.footnote)
                 }
-                Section("Библиотека LRC") {
+                Section("Мои тексты") {
                     Text("Привязанные к трекам файлы остаются на iPhone после выхода из аккаунта.")
                         .font(.footnote)
                     Button("Очистить библиотеку", role: .destructive) { confirmErase = true }
-                        .confirmationDialog("Удалить все сохранённые тексты и поправки?", isPresented: $confirmErase) {
+                        .confirmationDialog("Удалить все тексты и настройки сдвига?", isPresented: $confirmErase) {
                             Button("Удалить всё", role: .destructive) {
                                 do { try model.eraseLibrary() }
                                 catch { message = "Не удалось очистить библиотеку" }
@@ -368,10 +504,16 @@ private struct SettingsScreen: View {
                             Button("Отмена", role: .cancel) {}
                         }
                 }
-                Section("Карточка CarPlay") {
-                    Toggle("Включить Live Activity", isOn: $cardEnabled)
-                    Text("Название, исполнитель и статус. Для обновлений держите приложение открытым. Доступность карточки зависит от iPhone и CarPlay.")
-                        .font(.footnote)
+                Section("Эфиры") {
+                    if PlayerActivity.labLyricsEnabled && ProcessInfo.processInfo.arguments.contains("--activity-inspector") {
+                        Toggle("Тест текста: симулятор", isOn: $cardEnabled)
+                        Text("Текст доступен только в симуляторе до двух минут и пока приложение открыто.")
+                            .font(.footnote)
+                    } else {
+                        Toggle("Показывать на экране блокировки", isOn: $cardEnabled)
+                        Text("В CarPlay видны данные песни без текста. В фоне информация о песне может перестать обновляться.")
+                            .font(.footnote)
+                    }
                 }
             }
             .navigationTitle("Настройки")

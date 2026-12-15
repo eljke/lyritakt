@@ -6,11 +6,12 @@ struct DiagnosticsScreen: View {
 
     var body: some View {
         List {
+            NavigationLink("Синхронизация") { TimingDiagnosticsScreen(model: model) }
             Section("Сеанс") {
                 LabeledContent("Версия", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                 LabeledContent("iOS", value: UIDevice.current.systemVersion)
                 LabeledContent("Источник", value: model.mode.label)
-                LabeledContent("Ynison", value: model.mode == .demo ? "Выключен" : model.remoteStatus)
+                LabeledContent("Ynison", value: model.usesTimer ? "Выключен" : model.remoteStatus)
                 LabeledContent("Токен", value: model.hasToken ? "Сохранён" : "Отсутствует")
                 LabeledContent("Устройства iOS", value: String(model.devices.count))
                 if model.mode == .ynison, let anchor = model.remoteAnchor {
@@ -24,6 +25,19 @@ struct DiagnosticsScreen: View {
                 LabeledContent("Строки с метками", value: String(model.lines.count))
                 LabeledContent("Автопоиск LRCLIB", value: model.autoSearch ? "Включён" : "Выключен")
                 if !model.searchStatus.isEmpty { Text(model.searchStatus) }
+            }
+            Section("Фоновая работа") {
+                NavigationLink("Фоновая диагностика") { MotionProbeScreen(model: model) }
+                    .accessibilityIdentifier("motion.open")
+                Text("Добровольный тест CoreLocation и доставки кадров. Не заменяет штатную парковочную блокировку.")
+                    .font(.footnote)
+            }
+            Section("Проверка автомобильного дисплея") {
+                NavigationLink("Проверка видеовыхода") { VideoRouteProbeScreen() }
+                NavigationLink("Отчёт Cityray") { CityrayDisplayReport() }
+                    .accessibilityIdentifier("cityray.open")
+                Text("Штатный AirPlay Video. Проверка на стоянке, отдельно от музыки. Наличие маршрута не подтверждает положение P.")
+                    .font(.footnote)
             }
             Section("Live Activity") {
                 LabeledContent("Разрешение iOS", value: ActivityAuthorizationInfo().areActivitiesEnabled ? "Есть" : "Отключено")

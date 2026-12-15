@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 public enum YnisonFailure: Error, Equatable {
     case unauthorized, throttled(Int), invalidResponse, displaced, unavailable, idle
@@ -60,7 +61,13 @@ public enum YnisonWire {
             }
     }
 
+    public static func validToken(_ token: String) -> Bool {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-")
+        return (8...4096).contains(token.utf8.count) && token.unicodeScalars.allSatisfy(allowed.contains)
+    }
+
     public static func socketRequest(token: String, deviceID: String, redirect: Redirect?) throws -> URLRequest {
+        guard validToken(token) else { throw YnisonFailure.unauthorized }
         let host = redirect?.host ?? redirectHost
         let path = redirect == nil ? redirectPath : statePath
         guard let url = URL(string: "wss://\(host)\(path)") else { throw YnisonFailure.invalidResponse }
@@ -137,9 +144,21 @@ public enum YnisonWire {
         guard let status = player["status"] as? [String: Any],
               let duration = integer(status["durationMs"]), (1...86_400_000).contains(duration) else { return nil }
         guard let progress = integer(status["progressMs"]), (0...duration).contains(progress) else { return nil }
-        let isPaused = status["paused"] as? Bool ?? false
-        let rate = (status["playbackSpeed"] as? NSNumber)?.doubleValue ?? 1
-        let speed = (0.25...4).contains(rate) ? rate : 1
+        let isPaused: Bool
+        if let value = status["paused"] {
+            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+            isPaused = number.boolValue
+        } else {
+            isPaused = false
+        }
+        let speed: Double
+        if let value = status["playbackSpeed"] {
+            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  (0.25...4).contains(number.doubleValue) else { return nil }
+            speed = number.doubleValue
+        } else {
+            speed = 1
+        }
         let version = status["version"] as? [String: Any]
         let updateMS = integer(version?["timestampMs"])
         // Use server time for initial correction and a monotonic clock after receipt
@@ -174,6 +193,7 @@ public enum YnisonWire {
 
     private static func integer(_ value: Any?) -> Int? {
         if let string = value as? String { return Int(string) }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         return value as? Int
     }
 }

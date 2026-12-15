@@ -2,40 +2,82 @@ import ActivityKit
 import Observation
 import PlaybackCore
 import SwiftUI
+import UIKit
 
 @MainActor
 @Observable
 final class PlayerModel {
     enum Mode: String, CaseIterable, Identifiable {
-        case demo, ynison
+        case ynison, manual, demo
 
         var id: Self { self }
 
         var label: String {
             switch self {
             case .demo: return "Демо"
+            case .manual: return "Вручную"
             case .ynison: return "Яндекс Музыка"
             }
         }
     }
 
+    var usesTimer: Bool { mode != .ynison }
+    var hasSong: Bool { mode == .demo || (mode == .manual ? hasPreview : track != nil) }
+    var karaokeStatistics = KaraokeTimingMonitor().statistics
+    var karaokeDelay: Int?
+    var karaokeSource: KaraokeDiagnosticReport.Source = .demo
+
     let catalog = TrackCatalog()
+    let motionProbe = MotionProbe()
     private var previewTrack: CatalogTrack?
     private var remoteTrack: CatalogTrack?
-    private var onlineLines: [TimedLine] = []
+    private(set) var lyricsRevision = UUID()
+    private(set) var recordingRevision = UUID()
+    private(set) var syncMetrics = SyncRecoveryMetrics()
+    private var waitingForUnlock = false
+    private var onlineLines: [TimedLine] = [] {
+        didSet { if oldValue != onlineLines { lyricsRevision = UUID() } }
+    }
     private(set) var searchStatus = ""
-    var autoSearch = false {
+    let originalLyrics = YandexLyricsProvider()
+    var autoSearch = UserDefaults.standard.bool(forKey: "lrclib.optIn") {
         didSet {
+            UserDefaults.standard.set(autoSearch, forKey: "lrclib.optIn")
             onlineLines = []
             searchStatus = ""
             if importedTrackID == nil { offsetMS = 0 }
         }
     }
+    var lyricsLabel: String {
+        if mode == .demo { return "Демо" }
+        if mode == .manual { return previewTrack != nil ? "LRCLIB" : "Мой текст" }
+        if importedTrackID != nil && track != nil { return "Мой текст" }
+        if !onlineLines.isEmpty { return networkSource == .yandex ? "Яндекс Музыка" : "LRCLIB" }
+        return autoSearch ? "Нет синхронного текста" : "Автопоиск выключен"
+    }
+    private var networkSource: LyricsSource = .none
     var hasOnlineLyrics: Bool { !onlineLines.isEmpty }
-    var cover: URL? { mode == .demo ? previewTrack?.cover : remoteTrack?.cover }
-    private var preview: [TimedLine] = []
+    private var visualTrack: CatalogTrack? { mode == .manual ? previewTrack : (mode == .ynison ? remoteTrack : nil) }
+    private var cachedArtwork: Artwork?
+    var cover: URL? { visualTrack?.cover }
+    var artwork: Artwork? { cachedArtwork?.url == cover ? cachedArtwork : nil }
+    var palette: ArtworkPalette { visualTrack?.palette ?? artwork?.fallback ?? .neutral }
+
+    func loadArtwork() async {
+        guard let url = cover else { cachedArtwork = nil; return }
+        guard artwork == nil, let data = try? await catalog.coverData(url), !Task.isCancelled else { return }
+        let result = await Artwork.decode(data, url: url, sample: visualTrack?.palette == nil)
+        guard !Task.isCancelled, url == cover else { return }
+        cachedArtwork = result
+    }
+    private var preview: [TimedLine] = [] {
+        didSet { if oldValue != preview { lyricsRevision = UUID() } }
+    }
     var hasPreview: Bool { !preview.isEmpty }
-    private var demoDuration: Int { previewTrack?.recording.durationMS ?? preview.last.map { $0.startMS + 10_000 } ?? 24_000 }
+    private var demoDuration: Int {
+        if mode == .demo { return 24_000 }
+        return previewTrack?.recording.durationMS ?? preview.last.map { $0.startMS + 10_000 } ?? 24_000
+    }
     private static let demoLyrics = """
     [00:00.00]Город тихо гасит окна
     [00:04.00]Синий свет скользит по крышам
@@ -49,17 +91,19 @@ final class PlayerModel {
         didSet {
             guard oldValue != mode else { return }
             resetRemote()
-            if mode == .demo { setDemo(position: 0, paused: false) }
+            recordingRevision = UUID()
+            if usesTimer { setDemo(position: 0, paused: mode == .manual) }
         }
     }
     private(set) var hasToken = false
     private(set) var connectionID = UUID()
-    private(set) var remoteStatus = "Подключите аккаунт"
+    private(set) var remoteStatus = "Подключите Яндекс Музыку"
     private(set) var devices: [YnisonWire.Device] = []
     private(set) var preferredPhone = ""
     private(set) var track: YnisonWire.Track?
     private(set) var artist = ""
     private(set) var remoteAnchor: PlaybackAnchor?
+    private var demoTimer: CardTimer?
     private(set) var demoAnchor: PlaybackAnchor
     private(set) var importedTrackID: String?
     private(set) var offsetMS = 0
@@ -71,32 +115,58 @@ final class PlayerModel {
     private let library = LyricsLibrary(directory: URL.applicationSupportDirectory.appendingPathComponent("LocalLyrics"))
     private var importedText = ""
     var libraryMessage = ""
-    private var importedLines: [TimedLine] = []
+    private var importedLines: [TimedLine] = [] {
+        didSet { if oldValue != importedLines { lyricsRevision = UUID() } }
+    }
     private var networkNotBefore: ContinuousClock.Instant?
     private var activeSourceID: String?
     private var terminal = false
 
     init() {
         demoAnchor = PlaybackAnchor(positionMS: 0, durationMS: 24_000, isPaused: false, speed: 1, observedAt: clock.now)
+        demoTimer = CardTimer(anchor: demoAnchor, at: clock.now, date: Date())
         hasToken = (try? TokenVault.read()) != nil
+        mode = .ynison
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains(where: { ["--ui-demo", "--ui-long-cues", "--carplay-demo", "--render-demo-video"].contains($0) }) {
+            mode = .demo
+        }
+        if ProcessInfo.processInfo.arguments.contains("--ui-manual") { mode = .manual }
+        if ProcessInfo.processInfo.arguments.contains("--ui-long-cues") {
+            try? openPreview("""
+            [00:00.00]Test cue A
+            [00:04.00]Test cue B
+            [01:00.00]Test cue C
+            [01:50.00]Test cue D
+            """)
+            if let variant = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--palette-") }) {
+                let base = ["--palette-warm": "#ef5020", "--palette-cool": "#207fff"][variant]
+                let track = Recording(title: "Тест цвета", artist: "Синтетический пример", album: "Demo", durationMS: 120000)
+                openSong(CatalogTrack(recording: track, cover: nil, palette: ArtworkPalette(average: base, accent: base)), lines: preview)
+            }
+        }
+        #endif
     }
 
-    var anchor: PlaybackAnchor? { mode == .demo ? demoAnchor : remoteAnchor }
+    var anchor: PlaybackAnchor? { usesTimer ? (hasSong ? demoAnchor : nil) : remoteAnchor }
     var lines: [TimedLine] {
-        if mode == .demo { return hasPreview ? preview : demoLines }
+        if mode == .demo { return demoLines }
+        if mode == .manual { return preview }
         return importedTrackID == track?.id && track != nil ? importedLines : onlineLines
     }
     var title: String {
-        if mode == .demo { return previewTrack?.recording.title ?? (hasPreview ? "Мой текст" : "Синий фонарь") }
+        if mode == .demo { return "Синий фонарь" }
+        if mode == .manual { return previewTrack?.recording.title ?? "Мой текст" }
         return remoteTrack?.recording.title ?? track?.title.nonEmpty ?? "Ожидание трека"
     }
     var byline: String {
-        if mode == .demo { return previewTrack?.recording.artist ?? (hasPreview ? "Ручной таймер" : "Синтетический текст") }
+        if mode == .demo { return "Пример песни" }
+        if mode == .manual { return previewTrack?.recording.artist ?? "Ручной таймер" }
         return artist
     }
 
     func position(at time: ContinuousClock.Instant) -> Int {
-        mode == .demo
+        usesTimer
             ? demoAnchor.position(at: time, freshness: .seconds(86_400))
             : remoteAnchor?.position(at: time) ?? 0
 
@@ -105,12 +175,14 @@ final class PlayerModel {
     func openPreview(_ text: String) throws {
         let parsed = try LRC.parse(text)
         guard parsed.contains(where: { !$0.text.isEmpty }) else { throw ImportFailure.noTimestamps }
+        mode = .manual
         previewTrack = nil
         preview = parsed
         setDemo(position: 0, paused: true)
     }
 
     func openSong(_ song: CatalogTrack, lines: [TimedLine]) {
+        mode = .manual
         previewTrack = song
         preview = lines
         setDemo(position: 0, paused: true)
@@ -119,12 +191,13 @@ final class PlayerModel {
     func closePreview() {
         previewTrack = nil
         preview = []
-        setDemo(position: 0, paused: false)
+        setDemo(position: 0, paused: true)
     }
 
     func setDemo(position: Int, paused: Bool) {
         demoAnchor = PlaybackAnchor(positionMS: min(max(0, position), demoDuration), durationMS: demoDuration,
                                     isPaused: paused, speed: 1, observedAt: clock.now)
+        demoTimer = CardTimer(anchor: demoAnchor, at: clock.now, date: Date())
     }
 
     func setOffset(_ value: Int) {
@@ -137,13 +210,14 @@ final class PlayerModel {
             try library.save(importedText, trackID: id, offsetMS: offsetMS)
             libraryMessage = ""
         } catch {
-            libraryMessage = "Изменения доступны только до смены трека. Не удалось сохранить LRC на iPhone"
+            libraryMessage = "Не удалось сохранить текст. Он доступен до смены песни."
         }
     }
 
     func eraseLibrary() throws {
         try library.removeAll()
         discardLyrics()
+        recordingRevision = UUID()
     }
 
     func saveToken(_ input: String) throws {
@@ -169,100 +243,148 @@ final class PlayerModel {
     func suspend() {
         guard mode == .ynison else { return }
         clearTrack(discardImport: false)
-        if hasToken && !terminal { remoteStatus = "Ожидаем свежие данные" }
+        if hasToken && !terminal { remoteStatus = "Обновляем песню…" }
     }
 
     func reconnect() {
         clearTrack(discardImport: false)
         terminal = false
+        waitingForUnlock = false
         connectionID = UUID()
     }
 
+    func resumeAfterUnlock() {
+        guard waitingForUnlock, mode == .ynison, hasToken, !terminal,
+              UIApplication.shared.isProtectedDataAvailable else { return }
+        waitingForUnlock = false
+        connectionID = UUID()
+    }
+
+    private var remoteObservationAllowed: Bool {
+        mode == .ynison && hasToken && !terminal &&
+            (UIApplication.shared.applicationState != .background || motionProbe.canObserveInBackground)
+    }
+
     func observe() async {
-        guard mode == .ynison, hasToken, !terminal else { return }
+        guard remoteObservationAllowed else { return }
         let currentID = connectionID
         let token: String
         do {
             guard let storedToken = try TokenVault.read() else {
                 hasToken = false
-                remoteStatus = "Токен отсутствует"
+                remoteStatus = "Подключите Яндекс Музыку заново"
                 return
             }
             token = storedToken
         } catch {
-            remoteStatus = "Хранилище недоступно. Разблокируйте iPhone"
+            waitingForUnlock = true
+            remoteStatus = "Разблокируйте iPhone для подключения"
             return
         }
 
-        remoteStatus = "Подключаемся к Ynison"
-        var attempts = 0
-        while !Task.isCancelled && connectionID == currentID {
+        waitingForUnlock = false
+        remoteStatus = "Подключаемся…"
+        var backoff = ReconnectBackoff()
+        while !Task.isCancelled && connectionID == currentID && remoteObservationAllowed {
             do {
                 if let deadline = networkNotBefore, clock.now < deadline {
                     remoteStatus = "Сервис просит подождать"
                     try await clock.sleep(until: deadline)
                 }
                 try Task.checkCancellation()
+                motionProbe.expireIfNeeded()
+                guard remoteObservationAllowed else { return }
+                syncMetrics.recordAttempt()
                 try await service.observe(token: token, deviceID: registrationID) { [weak self] frame in
-                    guard let self, self.connectionID == currentID, !Task.isCancelled else { return }
-                    attempts = 0
+                    guard let self, self.connectionID == currentID, !Task.isCancelled else {
+                        throw CancellationError()
+                    }
+                    self.motionProbe.expireIfNeeded()
+                    guard self.remoteObservationAllowed else { throw CancellationError() }
+                    backoff.reset()
+                    self.syncMetrics.recordFrame()
                     self.apply(frame)
                 }
             } catch {
-                guard !Task.isCancelled, connectionID == currentID else { return }
+                guard !(error is CancellationError), !Task.isCancelled,
+                      connectionID == currentID, remoteObservationAllowed else { return }
                 let failure = error as? YnisonFailure ?? .unavailable
+                syncMetrics.recordFailure(failure)
                 switch failure {
-                case .idle:
-                    continue
                 case .unauthorized, .displaced, .invalidResponse:
                     clearTrack(discardImport: failure == .unauthorized)
                     terminal = true
                     switch failure {
-                    case .unauthorized: remoteStatus = "Токен отклонён. Проверьте доступ к сервису"
-                    case .displaced: remoteStatus = "Ynison завершил сессию"
-                    default: remoteStatus = "Формат ответа Ynison изменился"
+                    case .unauthorized: remoteStatus = "Нет доступа. Проверьте подключение в настройках"
+                    case .displaced: remoteStatus = "Соединение прервано. Подключитесь снова"
+                    default: remoteStatus = "Не удалось получить песню. Проверьте обновления приложения"
                     }
                     return
                 case .throttled(let seconds):
                     clearTrack(discardImport: false)
                     networkNotBefore = clock.now.advanced(by: .seconds(seconds))
-                case .unavailable:
+                case .idle, .unavailable:
                     clearTrack(discardImport: false)
-                    attempts += 1
-                    remoteStatus = "Нет связи с Ynison. Повторяем подключение"
-                    let seconds = min(60.0, pow(2.0, Double(min(attempts, 6)))) + Double.random(in: 0...1)
-                    do { try await Task.sleep(for: .seconds(seconds)) }
+                    remoteStatus = "Восстанавливаем соединение…"
+                    let delay = backoff.nextDelay(jitter: Double.random(in: 0...1))
+                    do { try await Task.sleep(for: delay) }
                     catch { return }
                 }
             }
         }
     }
 
-    func loadRecording(for trackID: String) async {
-        let session = connectionID
-        let sourceID = activeSourceID
+    func retryLyrics() {
+        searchStatus = ""
+        recordingRevision = UUID()
+    }
+
+    func loadRecording(for request: RecordingRequest) async {
+        let trackID = request.trackID
         func current() -> Bool {
-            !Task.isCancelled && session == connectionID && sourceID == activeSourceID && track?.id == trackID
+            !Task.isCancelled && request.accepts(session: connectionID, revision: recordingRevision,
+                                                trackID: track?.id, consent: autoSearch)
         }
+        guard current(), onlineLines.isEmpty else { return }
         do {
             try await Task.sleep(for: .milliseconds(350))
-            let result = try await catalog.track(id: trackID)
+            guard current() else { return }
+            let result: CatalogTrack
+            if let remoteTrack { result = remoteTrack }
+            else { result = try await catalog.track(id: trackID) }
             guard current(), let anchor = remoteAnchor else { return }
             remoteTrack = result
             artist = result.recording.artist
-            guard autoSearch, importedTrackID == nil else { return }
+            let source = LyricsSource.choose(local: importedTrackID != nil, original: originalLyrics.available, consent: autoSearch)
+            guard source == .yandex || source == .lrclib else { return }
             guard abs(result.recording.durationMS - anchor.durationMS) <= 2000 else {
-                searchStatus = "Длительность записи отличается. Выберите LRC вручную."
+                searchStatus = "Найдена другая версия песни. Загрузите свой текст."
                 return
             }
-            searchStatus = "Поиск в LRCLIB…"
+            if source == .yandex {
+                do {
+                    let lines = try await originalLyrics.lines(id: trackID)
+                    guard current(), importedTrackID == nil else { return }
+                    onlineLines = lines
+                    networkSource = .yandex
+                    searchStatus = ""
+                    return
+                } catch LyricsFailure.missing {
+                    guard current(), autoSearch, importedTrackID == nil else { return }
+                } catch {
+                    if current() { searchStatus = "Не удалось получить текст Яндекс Музыки" }
+                    return
+                }
+            }
+            searchStatus = "Ищем текст…"
             let lines = try await catalog.lines(for: result.recording)
             guard current(), autoSearch, importedTrackID == nil else { return }
+            networkSource = .lrclib
             onlineLines = lines
-            searchStatus = "Синхронный текст · LRCLIB"
+            searchStatus = ""
         } catch {
             guard current(), importedTrackID == nil else { return }
-            searchStatus = (error as? TrackCatalog.Failure)?.errorDescription ?? "Не удалось получить данные записи"
+            searchStatus = (error as? TrackCatalog.Failure)?.errorDescription ?? "Не удалось найти песню. Проверьте интернет."
         }
     }
 
@@ -285,6 +407,7 @@ final class PlayerModel {
         guard parsed.contains(where: { !$0.text.isEmpty }) else { throw ImportFailure.noTimestamps }
         onlineLines = []
         searchStatus = ""
+        recordingRevision = UUID()
         importedTrackID = trackID
         importedLines = parsed
         importedText = text
@@ -297,17 +420,43 @@ final class PlayerModel {
     }
 
     func activityState(forceStale: Bool) -> PlayerActivity.ContentState {
-        if forceStale {
-            return .init(title: "", artist: "", playback: .disconnected)
+        let now = clock.now
+        guard !forceStale, let anchor, anchor.isValid,
+              usesTimer || (track != nil && !anchor.isStale(at: now)),
+              position(at: now) < anchor.durationMS else {
+            return .init(title: "", artist: "", playback: .disconnected, manual: usesTimer)
         }
-        if mode == .demo {
-            return .init(title: title, artist: "", playback: .demo)
+        var state = PlayerActivity.ContentState(
+            title: Self.bounded(title), artist: Self.bounded(usesTimer ? "" : artist),
+            playback: anchor.isPaused ? .paused : (mode == .demo ? .demo : .playing))
+        if usesTimer {
+            state.manual = true
+            if let demoTimer { state.timer = demoTimer.start...demoTimer.end }
         }
-        guard track != nil, let anchor, !anchor.isStale(at: clock.now) else {
-            return .init(title: "", artist: "", playback: .disconnected)
+        let position = self.position(at: now)
+        if PlayerActivity.labLyricsEnabled, position < anchor.durationMS,
+           let window = LRC.window(in: lines, at: position + offsetMS) {
+            state.lyrics = .init(index: window.index,
+                                 previous: window.previous.map(Self.bounded),
+                                 current: window.current.map(Self.bounded),
+                                 next: window.next.map(Self.bounded))
         }
-        return .init(title: Self.bounded(title), artist: Self.bounded(artist),
-                     playback: anchor.isPaused ? .paused : .playing)
+        return state
+    }
+
+    // A heartbeat must never make an old playback anchor fresh again.
+    func activityValidity(inBackground: Bool) -> Duration {
+        let now = clock.now
+        var remaining = Duration.seconds(PlayerActivity.labLyricsEnabled ? 8 : 45)
+        if mode == .ynison {
+            guard let anchor = remoteAnchor else { return .zero }
+            remaining = min(remaining, anchor.observedAt.advanced(by: .seconds(45)) > now
+                            ? now.duration(to: anchor.observedAt.advanced(by: .seconds(45))) : .zero)
+        }
+        if inBackground {
+            remaining = min(remaining, motionProbe.observationRemaining)
+        }
+        return max(.zero, remaining)
     }
 
     private static func bounded(_ value: String) -> String {
@@ -325,15 +474,20 @@ final class PlayerModel {
         guard chosenID == state.activeID else {
             clearTrack(discardImport: false)
             remoteStatus = state.activeID?.nonEmpty == nil
-                ? "Нет активного плеера" : "Сейчас играет другое устройство"
+                ? "Включите песню в Яндекс Музыке" : "Сейчас играет другое устройство"
             return
         }
         guard let nextTrack = state.track, let anchor = state.anchor else {
             clearTrack(discardImport: false)
-            remoteStatus = "Ожидаем трек и позицию с iPhone"
+            remoteStatus = "Включите песню на iPhone"
             return
         }
+        if track?.id == nextTrack.id, activeSourceID == chosenID, let previous = remoteAnchor {
+            guard anchor.observedAt >= previous.observedAt else { return }
+            syncMetrics.recordCorrection(previous: previous, received: anchor)
+        }
         if track?.id != nextTrack.id || activeSourceID != chosenID {
+            recordingRevision = UUID()
             clearOnlineData()
             if importedTrackID != nextTrack.id {
                 discardLyrics()
@@ -345,17 +499,19 @@ final class PlayerModel {
                         offsetMS = saved.offsetMS
                     }
                 } catch {
-                    libraryMessage = "Не удалось открыть сохранённый LRC"
+                    libraryMessage = "Не удалось открыть сохранённый текст. Загрузите его ещё раз."
                 }
             }
         }
         activeSourceID = chosenID
         track = nextTrack
         remoteAnchor = anchor
-        remoteStatus = anchor.isPaused ? "Пауза на iPhone" : "Воспроизведение с iPhone"
+        motionProbe.recordRemoteFrame()
+        remoteStatus = anchor.isPaused ? "Пауза на iPhone" : "Играет на iPhone"
     }
 
     private func clearTrack(discardImport: Bool = true) {
+        if track != nil || activeSourceID != nil { recordingRevision = UUID() }
         track = nil
         remoteAnchor = nil
         clearOnlineData()
@@ -384,8 +540,10 @@ final class PlayerModel {
         preferredPhone = ""
         devices = []
         terminal = false
+        waitingForUnlock = false
+        syncMetrics = SyncRecoveryMetrics()
         clearTrack()
-        remoteStatus = hasToken ? "Ожидаем подключение" : "Подключите аккаунт"
+        remoteStatus = hasToken ? "Подключаемся…" : "Подключите Яндекс Музыку"
     }
 }
 

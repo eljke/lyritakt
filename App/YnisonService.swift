@@ -28,7 +28,7 @@ final class YnisonService {
         session.invalidateAndCancel()
     }
 
-    func observe(token: String, deviceID: String, onState: (YnisonWire.State) -> Void) async throws {
+    func observe(token: String, deviceID: String, onState: (YnisonWire.State) throws -> Void) async throws {
         let redirectRequest = try YnisonWire.socketRequest(token: token, deviceID: deviceID, redirect: nil)
         let redirectData = try await withSocket(redirectRequest) { socket in
             try await receive(socket, deadline: .seconds(12), timeout: .unavailable)
@@ -45,7 +45,7 @@ final class YnisonService {
                 let data = try await receive(socket, deadline: .seconds(hadState ? 35 : 12), timeout: hadState ? .idle : .unavailable)
                 try Task.checkCancellation()
                 let frame = try YnisonWire.state(from: data, observedAt: clock.now)
-                onState(frame)
+                try onState(frame)
                 hadState = true
             }
         }
@@ -113,8 +113,8 @@ final class YnisonService {
         switch response.statusCode {
         case 401, 403: return .unauthorized
         case 429:
-            let wait = Int(response.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60
-            return .throttled(min(600, max(30, wait)))
+            let wait = RetryDelay.seconds(response.value(forHTTPHeaderField: "Retry-After"))
+            return .throttled(wait)
         default: return .unavailable
         }
     }

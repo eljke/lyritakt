@@ -28,7 +28,7 @@ struct RecordingSearch: View {
                 Section {
                     Picker("Способ", selection: $byLink) {
                         Text("Ссылка").tag(true)
-                        Text("Вручную").tag(false)
+                        Text("По названию").tag(false)
                     }
                     .pickerStyle(.segmented)
                     if byLink {
@@ -36,10 +36,13 @@ struct RecordingSearch: View {
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                        Text("В Яндекс Музыке выберите «Поделиться» и скопируйте ссылку с /track/ и номером трека. В Яндекс отправится только номер.")
+                        if !link.isEmpty && Recording.trackID(from: link) == nil {
+                            Text("Нужна полная ссылка на песню. Можно найти её по названию.").font(.footnote)
+                        }
+                        Text("Скопируйте ссылку через «Поделиться» в Яндекс Музыке. В Яндекс отправится только номер песни.")
                             .font(.footnote)
                     } else {
-                        TextField("Название с версией", text: $title)
+                        TextField("Название песни", text: $title)
                         TextField("Исполнитель", text: $artist)
                         TextField("Альбом", text: $album)
                         TextField("Длительность, например 3:45", text: $duration)
@@ -48,15 +51,16 @@ struct RecordingSearch: View {
                 }
                 .disabled(busy)
                 Section {
-                    Button("Найти в LRCLIB") { busy = true }
+                    Button("Найти текст") { busy = true }
+                        .accessibilityIdentifier("search.submit")
                         .disabled(busy || (byLink ? Recording.trackID(from: link) == nil : manual == nil))
-                    if busy { ProgressView("Проверяем запись…") }
+                    if busy { ProgressView("Ищем текст…") }
                     if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
                 } footer: {
-                    Text("Поиск передаст в LRCLIB название, исполнителя, альбом и длительность. Используйте тексты, на просмотр которых у вас есть права. Таймер запускается вручную.")
+                    Text("LRCLIB получит название песни, исполнителя, альбом и длительность. Используйте тексты, на которые у вас есть права.")
                 }
             }
-            .navigationTitle("Найти текст")
+            .navigationTitle("Поиск песни")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

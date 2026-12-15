@@ -15,7 +15,14 @@ public struct PlaybackAnchor: Equatable, Sendable {
         self.observedAt = observedAt
     }
 
+    public var isValid: Bool {
+        (1...604_800_000).contains(durationMS) &&
+            (0...durationMS).contains(positionMS) &&
+            speed.isFinite && (0...16).contains(speed)
+    }
+
     public func position(at time: ContinuousClock.Instant, freshness: Duration = .seconds(45)) -> Int {
+        guard isValid else { return 0 }
         let span = max(.zero, min(observedAt.duration(to: time), freshness))
         let parts = span.components
         let elapsedMS = Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
@@ -24,6 +31,6 @@ public struct PlaybackAnchor: Equatable, Sendable {
     }
 
     public func isStale(at time: ContinuousClock.Instant) -> Bool {
-        observedAt.duration(to: time) >= .seconds(45)
+        !isValid || time < observedAt || observedAt.duration(to: time) >= .seconds(45)
     }
 }

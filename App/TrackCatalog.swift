@@ -4,25 +4,29 @@ import PlaybackCore
 struct CatalogTrack {
     let recording: Recording
     let cover: URL?
+    var palette: ArtworkPalette? = nil
 }
 
 @MainActor
 final class TrackCatalog {
     enum Failure: LocalizedError {
-        case missing, limited, unavailable, incomplete
+        case missing, limited, unavailable, incomplete, denied, malformed
 
         var errorDescription: String? {
             switch self {
-            case .missing: return "Синхронный текст для этой версии не найден. Можно открыть свой LRC."
+            case .denied: return "Сервис отказал в доступе. Выберите свой текст."
+            case .malformed: return "Не удалось прочитать ответ. Попробуйте позже."
+            case .missing: return "Для этой версии песни текста нет. Загрузите свой текст."
             case .limited: return "Слишком много запросов. Повторите позже."
             case .unavailable: return "Сервис недоступен. Проверьте сеть и повторите."
-            case .incomplete: return "Не удалось определить запись. Укажите данные вручную."
+            case .incomplete: return "Песня не найдена. Проверьте название и исполнителя."
             }
         }
     }
 
     private let session: URLSession
-    private var nextLookup = Date.distantPast
+    private let clock = ContinuousClock()
+    private var nextLookup: ContinuousClock.Instant?
 
     init() {
         let config = URLSessionConfiguration.ephemeral
@@ -49,6 +53,17 @@ final class TrackCatalog {
                 let version: String?
                 let durationMs: Int
                 let coverUri: String?
+                struct Colors: Decodable {
+                    let average: String?
+                    let accent: String?
+
+                    init(from decoder: Decoder) throws {
+                        let values = try? decoder.singleValueContainer().decode([String: String].self)
+                        average = values?["average"]
+                        accent = values?["accent"]
+                    }
+                }
+                let derivedColors: Colors?
                 let artists: [Artist]
                 let albums: [Album]
             }
@@ -67,31 +82,62 @@ final class TrackCatalog {
            image.host() == "avatars.yandex.net" {
             cover = image
         }
-        return CatalogTrack(recording: song, cover: cover)
+        let colors = item.derivedColors
+        return CatalogTrack(recording: song, cover: cover,
+                            palette: ArtworkPalette(average: colors?.average, accent: colors?.accent))
     }
 
     func lines(for song: Recording) async throws -> [TimedLine] {
         guard let request = song.request else { throw Failure.incomplete }
-        guard nextLookup <= Date() else { throw Failure.limited }
-        nextLookup = Date().addingTimeInterval(1)
+        if let nextLookup, clock.now < nextLookup {
+            guard clock.now.duration(to: nextLookup) <= .seconds(1) else { throw Failure.limited }
+            try await clock.sleep(until: nextLookup)
+        }
+        try Task.checkCancellation()
+        nextLookup = clock.now.advanced(by: .seconds(1))
         let data = try await fetch(request, missing: .missing)
         try Task.checkCancellation()
-        let lines = try song.lyrics(from: data)
+        let lines: [TimedLine]
+        do { lines = try song.lyrics(from: data) }
+        catch { throw Failure.malformed }
         guard !lines.isEmpty else { throw Failure.missing }
         return lines
     }
 
+    func coverData(_ url: URL) async throws -> Data {
+        guard url.scheme == "https", url.host() == "avatars.yandex.net", url.user == nil,
+              url.password == nil, url.port == nil, url.path.hasPrefix("/get-music-content/") else { throw Failure.incomplete }
+        return try await fetch(URLRequest(url: url, timeoutInterval: 8), missing: .missing)
+    }
+
     private func fetch(_ request: URLRequest, missing: Failure) async throws -> Data {
-        let (data, response) = try await session.data(for: request)
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw Failure.unavailable }
         switch http.statusCode {
-        case 200 where data.count <= 2_097_152: return data
+        case 200:
+            return try await Self.collect(bytes, expected: response.expectedContentLength)
+        case 401, 403: throw Failure.denied
         case 404: throw missing
         case 429:
-            let seconds = Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60
-            nextLookup = Date().addingTimeInterval(max(60, seconds))
+            let seconds = RetryDelay.seconds(http.value(forHTTPHeaderField: "Retry-After"))
+            nextLookup = clock.now.advanced(by: .seconds(seconds))
             throw Failure.limited
         default: throw Failure.unavailable
         }
+    }
+
+    private nonisolated static func collect(_ bytes: URLSession.AsyncBytes, expected: Int64) async throws -> Data {
+        let limit = 2_097_152
+        guard expected <= Int64(limit) else { throw Failure.unavailable }
+        var data = Data()
+        data.reserveCapacity(expected > 0 ? Int(expected) : 4096)
+        for try await byte in bytes {
+            guard data.count < limit else { throw Failure.unavailable }
+            data.append(byte)
+            if data.count.isMultiple(of: 4096) { try Task.checkCancellation() }
+        }
+        try Task.checkCancellation()
+        return data
     }
 }

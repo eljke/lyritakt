@@ -26,7 +26,7 @@ public struct Recording: Equatable, Sendable {
         url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let endpoint = url.url else { return nil }
         var request = URLRequest(url: endpoint, timeoutInterval: 12)
-        request.setValue("LyriTakt/0.3.0 (https://github.com/eljke/lyritakt)", forHTTPHeaderField: "User-Agent")
+        request.setValue("LyriTakt/0.9.0 (https://github.com/eljke/lyritakt)", forHTTPHeaderField: "User-Agent")
         return request
     }
 
