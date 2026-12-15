@@ -16,8 +16,12 @@ struct LyricsActivityWidget: Widget {
                 Image(systemName: icon(context))
                     .accessibilityLabel(status(context))
             } compactTrailing: {
-                Text(context.isStale || context.state.playback == .disconnected ? "Пауза связи" : context.state.title)
-                    .lineLimit(1)
+                if let timer = context.state.timer, !context.isStale {
+                    Text(timerInterval: timer, countsDown: false).monospacedDigit().frame(width: 56)
+                } else {
+                    Text(context.isStale || context.state.playback == .disconnected ? status(context) : context.state.title)
+                        .lineLimit(1)
+                }
             } minimal: {
                 Image(systemName: icon(context))
                     .accessibilityLabel(status(context))
@@ -95,6 +99,9 @@ private struct TrackCard: View {
                 Text(context.state.title)
                     .font(.headline)
                     .lineLimit(1)
+                if let timer = context.state.timer {
+                    Text(timerInterval: timer, countsDown: false).monospacedDigit()
+                }
                 if !context.state.artist.isEmpty {
                     Text(context.state.artist)
                         .font(.caption)
@@ -108,6 +115,10 @@ private struct TrackCard: View {
 }
 
 private func status(_ context: ActivityViewContext<PlayerActivity>) -> String {
+    if context.state.manual == true {
+        if context.state.playback == .disconnected || (context.isStale && context.state.timer != nil) { return "Завершено" }
+        return context.state.playback == .paused ? "Таймер на паузе" : "Ручной таймер"
+    }
     if context.isStale { return "Данные устарели" }
     switch context.state.playback {
     case .playing: return "Сейчас играет"

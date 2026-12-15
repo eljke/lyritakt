@@ -167,7 +167,9 @@ struct PlayerScreen: View {
             guard cardEnabled else { await activity.stop(); return }
             guard cardRunning else {
                 if PlayerActivity.labLyricsEnabled { await activity.stop() }
-                else { try? await activity.publish(model.activityState(forceStale: true), start: false) }
+                else if model.mode == .demo {
+                    _ = try? await activity.publish(model.activityState(forceStale: false), start: false)
+                }
                 return
             }
             let deadline = model.clock.now.advanced(by: .seconds(120))
@@ -179,7 +181,7 @@ struct PlayerScreen: View {
                 }
                 do {
                     model.motionProbe.expireIfNeeded()
-                    if !running && !model.motionProbe.canObserveInBackground { return }
+                    if !running && (model.mode == .demo || !model.motionProbe.canObserveInBackground) { return }
                     let validity = model.activityValidity(inBackground: !running)
                     let submitted = try await activity.publish(
                         model.activityState(forceStale: !running && validity <= .zero),
@@ -438,7 +440,7 @@ private struct SettingsScreen: View {
                             .font(.footnote)
                     } else {
                         Toggle("Включить Live Activity", isOn: $cardEnabled)
-                        Text("Название, исполнитель и статус. Текст в обычной сборке отключён. Для обновлений держите приложение открытым.")
+                        Text("В «Демо» таймер продолжает отсчёт по времени iPhone. Для Яндекс Музыки показано последнее состояние плеера до истечения срока актуальности.")
                             .font(.footnote)
                     }
                 }
