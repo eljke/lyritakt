@@ -177,6 +177,10 @@ struct PlayerScreen: View {
                 if PlayerActivity.labLyricsEnabled { await activity.stop() }
                 else if model.usesTimer {
                     _ = try? await activity.publish(model.activityState(forceStale: false), start: false)
+                } else {
+                    let paused = PlayerActivity.ContentState(title: "", artist: "",
+                                                             playback: .disconnected, updatesPaused: true)
+                    _ = try? await activity.publish(paused, start: false)
                 }
                 return
             }
@@ -195,8 +199,10 @@ struct PlayerScreen: View {
                         model.activityState(forceStale: !running && validity <= .zero),
                         start: start && running,
                         validFor: validity)
-                    if submitted { model.motionProbe.recordActivitySubmission() }
-                    start = false
+                    if submitted {
+                        model.motionProbe.recordActivitySubmission()
+                        start = false
+                    }
                     try await Task.sleep(for: .milliseconds(PlayerActivity.labLyricsEnabled ? 250 : (running ? 1000 : 2000)))
                 } catch is CancellationError {
                     return
