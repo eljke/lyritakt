@@ -2,9 +2,13 @@
 
 Приложение рассчитано на iOS 26+. Сборка создаёт IPA для iPhoneOS arm64 без подписи. Подпись выполняется локально на Windows с вашей Apple Account. Регистрацию WidgetKit через бесплатный аккаунт ещё нужно проверить на устройстве.
 
+## Обновление до 0.11.0 (15)
+
+Сохраните исходные файлы LRC отдельно. Подпишите приложение и расширение тем же аккаунтом, что и раньше, сохранив идентификаторы после переподписи. Установите поверх старой версии. Удаление прежней установки может стереть библиотеку. Проверьте запуск, наличие Live Activity и сохранность привязок. Для автоматического поиска включите «Настройки → Искать в LRCLIB» один раз. Выход из аккаунта сбрасывает согласие.
+
 ## IPA и контрольная сумма
 
-1. Из [предварительного релиза](https://github.com/eljke/lyritakt/releases/tag/v0.10.0-beta.1) скачайте в одну папку `LyriTakt-unsigned.ipa`, `SHA256SUMS.txt` и `build-manifest.json`. Для проверки самого видеовыхода можно начать с [сценария без установки](PARKED_TEST.md).
+1. Из [релиза](https://github.com/eljke/lyritakt/releases/tag/v0.11.0) скачайте в одну папку `LyriTakt-unsigned.ipa`, `SHA256SUMS.txt` и `build-manifest.json`. Для проверки самого видеовыхода можно начать с [сценария без установки](PARKED_TEST.md).
 2. Откройте PowerShell в папке загрузки и проверьте файлы до подписи.
 
 ```powershell
@@ -12,7 +16,7 @@ $expected = (Get-Content .\SHA256SUMS.txt -First 1).Split(' ')[0]
 $actual = (Get-FileHash .\LyriTakt-unsigned.ipa -Algorithm SHA256).Hash
 $manifest = Get-Content .\build-manifest.json -Raw | ConvertFrom-Json
 if ($actual -ne $expected -or $manifest.sha256 -ne $actual) { throw "IPA SHA-256 mismatch" }
-if ($manifest.version -ne "0.10.0" -or $manifest.build -ne "14" -or $manifest.syntheticVideoDecoded -ne $true) { throw "Unexpected build" }
+if ($manifest.version -ne "0.11.0" -or $manifest.build -ne "15" -or $manifest.syntheticVideoDecoded -ne $true) { throw "Unexpected build" }
 ```
 
 Если есть ошибка, не устанавливайте файл. После локальной подписи SHA-256 изменится. Манифест описывает результаты CI. Внешнее видео и физический CarPlay ещё требуют проверки.
