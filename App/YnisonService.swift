@@ -30,21 +30,28 @@ final class YnisonService {
 
     func observe(token: String, deviceID: String, onState: (YnisonWire.State) throws -> Void) async throws {
         let redirectRequest = try YnisonWire.socketRequest(token: token, deviceID: deviceID, redirect: nil)
-        let redirectData = try await withSocket(redirectRequest) { socket in
-            try await receive(socket, deadline: .seconds(12), timeout: .unavailable)
+        let redirect = try await withSocket(redirectRequest) { socket in
+            try await checked(.redirect, socket) {
+                let data = try await receive(socket, deadline: .seconds(12), timeout: .unavailable)
+                return try YnisonWire.redirect(from: data)
+            }
         }
-        let redirect = try YnisonWire.redirect(from: redirectData)
         let request = try YnisonWire.socketRequest(token: token, deviceID: deviceID, redirect: redirect)
         try await withSocket(request) { socket in
-            try await withDeadline(socket, after: .seconds(12), timeout: .unavailable) {
-                try await socket.send(.string(YnisonWire.registration(deviceID: deviceID)))
+            try await checked(.registration, socket) {
+                try await withDeadline(socket, after: .seconds(12), timeout: .unavailable) {
+                    try await socket.send(.string(YnisonWire.registration(deviceID: deviceID)))
+                }
             }
 
             var hadState = false
             while !Task.isCancelled {
-                let data = try await receive(socket, deadline: .seconds(hadState ? 35 : 12), timeout: hadState ? .idle : .unavailable)
-                try Task.checkCancellation()
-                let frame = try YnisonWire.state(from: data, observedAt: clock.now)
+                let frame = try await checked(.state, socket) {
+                    let data = try await receive(socket, deadline: .seconds(hadState ? 35 : 12),
+                                                 timeout: hadState ? .idle : .unavailable)
+                    try Task.checkCancellation()
+                    return try YnisonWire.state(from: data, observedAt: clock.now)
+                }
                 try onState(frame)
                 hadState = true
             }
@@ -59,21 +66,44 @@ final class YnisonService {
         socket.resume()
         defer { socket.cancel(with: .goingAway, reason: nil) }
         return try await withTaskCancellationHandler {
-            do {
-                return try await operation(socket)
-            } catch {
-                try Task.checkCancellation()
-                if let response = socket.response as? HTTPURLResponse, !(200..<300).contains(response.statusCode),
-                   response.statusCode != 101 {
-                    throw failure(for: response)
-                }
-                if let error = error as? URLError, error.code == .userAuthenticationRequired {
-                    throw YnisonFailure.unauthorized
-                }
-                throw error
-            }
+            try await operation(socket)
         } onCancel: {
             socket.cancel(with: .goingAway, reason: nil)
+        }
+    }
+
+    private func checked<Value>(
+        _ stage: YnisonDiagnostic.Stage, _ socket: URLSessionWebSocketTask,
+        _ operation: () async throws -> Value
+    ) async throws -> Value {
+        do {
+            return try await operation()
+        } catch {
+            try Task.checkCancellation()
+            if let response = socket.response as? HTTPURLResponse, response.statusCode != 101 {
+                throw YnisonDiagnostic.handshake(stage, httpStatus: response.statusCode,
+                                                 retryAfter: response.value(forHTTPHeaderField: "Retry-After"))
+            }
+            if let failure = error as? YnisonFailure {
+                let reason: YnisonDiagnostic.Reason
+                switch failure {
+                case .invalidResponse: reason = .invalidFrame
+                case .idle: reason = .timeout
+                default: reason = .server
+                }
+                throw YnisonDiagnostic(stage: stage, reason: reason, failure: failure)
+            }
+            if error is SocketDeadline {
+                throw YnisonDiagnostic(stage: stage, reason: .timeout, failure: .unavailable)
+            }
+            if socket.closeCode != .invalid {
+                throw YnisonDiagnostic(stage: stage, reason: .closed(socket.closeCode.rawValue), failure: .unavailable)
+            }
+            if let error = error as? URLError {
+                let failure: YnisonFailure = error.code == .userAuthenticationRequired ? .unauthorized : .unavailable
+                throw YnisonDiagnostic(stage: stage, reason: .network(error.code.rawValue), failure: failure)
+            }
+            throw YnisonDiagnostic(stage: stage, reason: .unknown, failure: .unavailable)
         }
     }
 
@@ -95,7 +125,8 @@ final class YnisonService {
             group.addTask(operation: operation)
             group.addTask {
                 try await Task.sleep(for: duration)
-                throw timeout
+                if timeout == .idle { throw timeout }
+                throw SocketDeadline()
             }
             do {
                 guard let value = try await group.next() else { throw YnisonFailure.unavailable }
@@ -109,13 +140,5 @@ final class YnisonService {
         }
     }
 
-    private func failure(for response: HTTPURLResponse) -> YnisonFailure {
-        switch response.statusCode {
-        case 401, 403: return .unauthorized
-        case 429:
-            let wait = RetryDelay.seconds(response.value(forHTTPHeaderField: "Retry-After"))
-            return .throttled(wait)
-        default: return .unavailable
-        }
-    }
+    private struct SocketDeadline: Error {}
 }

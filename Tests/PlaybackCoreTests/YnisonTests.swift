@@ -109,6 +109,16 @@ final class YnisonTests: XCTestCase {
         XCTAssertEqual(playing.position(at: later), 48_000)
     }
 
+    func testDiagnosticKeepsHandshakeStageAndStatus() {
+        let auth = YnisonDiagnostic.handshake(.redirect, httpStatus: 403, retryAfter: nil)
+        XCTAssertEqual(auth.stage, .redirect)
+        XCTAssertEqual(auth.reason, .http(403))
+        XCTAssertEqual(auth.failure, .unauthorized)
+        let limited = YnisonDiagnostic.handshake(.registration, httpStatus: 429, retryAfter: "17")
+        XCTAssertEqual(limited.reason, .http(429))
+        XCTAssertEqual(limited.failure, .throttled(17))
+    }
+
     func testDistinguishesAuthorizationRateLimitAndCorruptFrames() {
         let time = ContinuousClock().now
         let cases: [(String, YnisonFailure)] = [

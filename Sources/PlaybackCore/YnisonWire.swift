@@ -1,7 +1,7 @@
 import Foundation
 import CoreFoundation
 
-public enum YnisonFailure: Error, Equatable {
+public enum YnisonFailure: Error, Equatable, Sendable {
     case unauthorized, throttled(Int), invalidResponse, displaced, unavailable, idle
 }
 
