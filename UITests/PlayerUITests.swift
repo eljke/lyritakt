@@ -51,6 +51,9 @@ final class PlayerUITests: XCTestCase {
         pause.tap()
         let resume = app.buttons["Продолжить"]
         XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        // Reset the paused position so simulator startup time cannot consume the remaining cue
+        app.sliders["Позиция таймера"].adjust(toNormalizedSliderPosition: 0.01)
+        XCTAssertTrue(resume.exists)
         resume.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
 
@@ -113,7 +116,11 @@ final class PlayerUITests: XCTestCase {
         let start = app.buttons["Собрать видео"]
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         XCTAssertFalse(start.isEnabled)
-        app.switches["video.parked"].firstMatch.tap()
+        let parked = app.switches["video.parked"].firstMatch
+        XCTAssertTrue(parked.waitForExistence(timeout: 5))
+        parked.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: start)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed)
         start.tap()
         XCTAssertTrue(app.staticTexts["video.ready"].waitForExistence(timeout: 45))
         let first = app.staticTexts["video.cue"]
@@ -177,7 +184,8 @@ final class PlayerUITests: XCTestCase {
         app.launch()
         app.buttons["Настройки"].tap()
         app.buttons["Диагностика"].tap()
-        let link = app.descendants(matching: .any)["cityray.open"].firstMatch
+        let link = app.buttons["cityray.open"]
+        XCTAssertTrue(app.navigationBars["Диагностика"].waitForExistence(timeout: 10))
         for _ in 0..<3 {
             if link.exists && link.isHittable { break }
             app.swipeUp()
