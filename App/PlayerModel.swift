@@ -100,6 +100,7 @@ final class PlayerModel {
     private(set) var remoteStatus = "Подключите Яндекс Музыку"
     private(set) var devices: [YnisonWire.Device] = []
     private(set) var knownIOSCount = 0
+    private(set) var lastYnisonStateSummary = ""
     private(set) var lastYnisonDiagnostic: YnisonDiagnostic?
     private(set) var preferredPhone = ""
     private(set) var track: YnisonWire.Track?
@@ -469,6 +470,7 @@ final class PlayerModel {
     }
 
     private func apply(_ state: YnisonWire.State) {
+        lastYnisonStateSummary = "Устройства: \(state.devices.count) · активное: \(state.activeID == nil ? "нет" : (state.activeDeviceKnown ? "есть" : "не в списке")) · очередь: \(state.queueItemCount) · трек: \(state.track == nil ? "нет" : "есть") · позиция: \(state.anchor == nil ? "нет" : "есть")"
         let phones = state.devices.filter(\.isIOS)
         knownIOSCount = phones.count
         devices = phones.filter(\.isOnline)
@@ -553,6 +555,7 @@ final class PlayerModel {
         preferredPhone = ""
         devices = []
         knownIOSCount = 0
+        lastYnisonStateSummary = ""
         lastYnisonDiagnostic = nil
         terminal = false
         waitingForUnlock = false
