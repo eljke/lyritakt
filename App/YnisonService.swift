@@ -52,7 +52,15 @@ final class YnisonService {
                         try await Task.sleep(for: .seconds(redirect.keepAliveSeconds))
                         try await self.withDeadline(socket, after: .seconds(redirect.keepAliveTimeoutSeconds),
                                                     timeout: .unavailable) {
-                            try await socket.sendPing()
+                            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                                socket.sendPing { error in
+                                    if let error {
+                                        continuation.resume(throwing: error)
+                                    } else {
+                                        continuation.resume(returning: ())
+                                    }
+                                }
+                            }
                         }
                     } catch {
                         if !Task.isCancelled { socket.cancel(with: .goingAway, reason: nil) }
