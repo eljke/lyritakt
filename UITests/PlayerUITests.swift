@@ -32,8 +32,9 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
         XCTAssertTrue(app.navigationBars["Поиск песни"].waitForExistence(timeout: 10))
-        let lookup = app.buttons["Найти текст"].firstMatch
+        let lookup = app.buttons["search.submit"]
         XCTAssertTrue(lookup.waitForExistence(timeout: 5))
+        XCTAssertEqual(lookup.label, "Найти текст")
         XCTAssertFalse(lookup.isEnabled)
         app.buttons["Закрыть"].tap()
         app.buttons["Настройки"].tap()
@@ -110,8 +111,6 @@ final class PlayerUITests: XCTestCase {
         app.launchArguments += ["--ui-long-cues"]
         app.launchArguments += ["--ui-demo"]
         app.launch()
-        app.buttons["Настройки"].tap()
-        app.buttons["Диагностика"].tap()
         let link = app.buttons["Текст на внешнем экране"]
         if !link.isHittable { app.swipeUp() }
         XCTAssertTrue(link.waitForExistence(timeout: 5))

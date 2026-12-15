@@ -52,6 +52,7 @@ struct RecordingSearch: View {
                 .disabled(busy)
                 Section {
                     Button("Найти текст") { busy = true }
+                        .accessibilityIdentifier("search.submit")
                         .disabled(busy || (byLink ? Recording.trackID(from: link) == nil : manual == nil))
                     if busy { ProgressView("Ищем текст…") }
                     if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
