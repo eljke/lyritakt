@@ -16,6 +16,12 @@ final class KaraokeDiagnosticsTests: XCTestCase {
         XCTAssertEqual(delay(10000), .milliseconds(250))
     }
 
+    func testManualSessionIsDistinctFromDemo() throws {
+        let source = try JSONDecoder().decode(KaraokeDiagnosticReport.Source.self, from: Data(#""manual""#.utf8))
+        XCTAssertNotEqual(source, .demo)
+        XCTAssertNotEqual(source, .ynison)
+    }
+
     func testReportRoundTripAndAllowlist() throws {
         let report = KaraokeDiagnosticReport(source: .ynison, appVersion: "0.8.0", operatingSystem: "26.2",
                                              cueSampling: KaraokeTimingMonitor().statistics,

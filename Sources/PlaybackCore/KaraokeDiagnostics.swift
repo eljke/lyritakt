@@ -18,7 +18,7 @@ public enum KaraokeSamplingPolicy {
 /// Explicit allowlist of export fields. No raw frames, lyrics, account IDs,
 /// tokens, coordinates, device names, network URLs or absolute timestamps.
 public struct KaraokeDiagnosticReport: Codable, Equatable, Sendable {
-    public enum Source: String, Codable, Sendable { case demo, ynison }
+    public enum Source: String, Codable, Sendable { case demo, manual, ynison }
     public let schemaVersion: Int
     public let source: Source
     public let appVersion: String
