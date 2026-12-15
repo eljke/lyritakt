@@ -44,6 +44,44 @@ final class ReleaseFeatureTests: XCTestCase {
         } catch { XCTAssertEqual(error as? LyricsFailure, .disabled) }
     }
 
+    func testAuthorizedDownloadAndMissingLRC() async throws {
+        let policy = OriginalLinkPolicy(hosts: ["cdn.example.org"])
+        let provider = YandexLyricsProvider(access: .init(policy: policy, requestLRC: { id in
+            if id == "2" { return Data(#"{"result":{}}"#.utf8) }
+            return Data(#"{"result":{"downloadUrl":"https://cdn.example.org/song","trackId":"1"}}"#.utf8)
+        }, downloadWithoutCredentials: { url in
+            XCTAssertEqual(url.absoluteString, "https://cdn.example.org/song")
+            return Data("[00:02.30]Пример".utf8)
+        }))
+        let lines = try await provider.lines(id: "1")
+        XCTAssertEqual(lines.first?.startMS, 2300)
+        do {
+            _ = try await provider.lines(id: "2")
+            XCTFail("Missing LRC must allow a consented fallback")
+        } catch { XCTAssertEqual(error as? LyricsFailure, .missing) }
+    }
+
+    func testCancellationAndTimeoutSkipDownload() async {
+        let provider = YandexLyricsProvider(access: .init(policy: .init(hosts: []), requestLRC: { id in
+            if id == "1" { throw URLError(.timedOut) }
+            try await Task.sleep(for: .seconds(5))
+            return Data()
+        }, downloadWithoutCredentials: { _ in
+            XCTFail("Unexpected download")
+            return Data()
+        }))
+        do {
+            _ = try await provider.lines(id: "1")
+            XCTFail("Expected timeout")
+        } catch { XCTAssertEqual((error as? URLError)?.code, .timedOut) }
+        let task = Task { try await provider.lines(id: "2") }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancellation")
+        } catch { XCTAssertTrue(error is CancellationError) }
+    }
+
     func testPaletteAndContrast() throws {
         XCTAssertNil(ArtworkPalette(average: "invalid", accent: nil))
         XCTAssertNil(ArtworkPalette(average: nil, accent: nil))

@@ -51,14 +51,15 @@ public struct OriginalLinkPolicy: Sendable {
     public func check(_ data: Data, id: String, now: Date) throws -> URL {
         struct Envelope: Decodable {
             struct Result: Decodable {
-                let downloadUrl: String
+                let downloadUrl: String?
                 let trackId: String?
             }
             let result: Result
         }
         guard data.count <= 65536, let value = try? JSONDecoder().decode(Envelope.self, from: data),
               value.result.trackId == nil || value.result.trackId == id else { throw LyricsFailure.malformed }
-        return try validate(value.result.downloadUrl, expires: nil, now: now)
+        guard let link = value.result.downloadUrl, !link.isEmpty else { throw LyricsFailure.missing }
+        return try validate(link, expires: nil, now: now)
     }
 
     public func lines(_ data: Data) throws -> [TimedLine] {
