@@ -44,16 +44,41 @@ final class YnisonService {
                 }
             }
 
+            // A pong proves transport liveness, not freshness of playback state.
+            let heartbeat = Task { [weak self] in
+                guard let self else { return }
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(for: .seconds(redirect.keepAliveSeconds))
+                        try await self.withDeadline(socket, after: .seconds(redirect.keepAliveTimeoutSeconds),
+                                                    timeout: .unavailable) {
+                            try await socket.sendPing()
+                        }
+                    } catch {
+                        if !Task.isCancelled { socket.cancel(with: .goingAway, reason: nil) }
+                        return
+                    }
+                }
+            }
+            defer { heartbeat.cancel() }
+
             var hadState = false
             while !Task.isCancelled {
-                let frame = try await checked(.state, socket) {
-                    let data = try await receive(socket, deadline: .seconds(hadState ? 35 : 12),
-                                                 timeout: hadState ? .idle : .unavailable)
-                    try Task.checkCancellation()
-                    return try YnisonWire.state(from: data, observedAt: clock.now)
+                do {
+                    let frame = try await checked(.state, socket) {
+                        let data = try await receive(socket, deadline: .seconds(hadState ? 30 : 12),
+                                                     timeout: hadState ? .idle : .unavailable)
+                        try Task.checkCancellation()
+                        return try YnisonWire.state(from: data, observedAt: clock.now)
+                    }
+                    try onState(frame)
+                    hadState = true
+                } catch let diagnostic as YnisonDiagnostic where hadState && diagnostic.failure == .idle {
+                    // Event-driven players may be silent during a song. Renew the
+                    // snapshot before the 45-second playback freshness deadline.
+                    // Do not clear the last valid anchor or count this as an error.
+                    return
                 }
-                try onState(frame)
-                hadState = true
             }
         }
     }
