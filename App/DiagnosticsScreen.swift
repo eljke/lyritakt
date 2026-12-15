@@ -6,11 +6,12 @@ struct DiagnosticsScreen: View {
 
     var body: some View {
         List {
+            NavigationLink("Синхронизация") { TimingDiagnosticsScreen(model: model) }
             Section("Сеанс") {
                 LabeledContent("Версия", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                 LabeledContent("iOS", value: UIDevice.current.systemVersion)
                 LabeledContent("Источник", value: model.mode.label)
-                LabeledContent("Ynison", value: model.mode == .demo ? "Выключен" : model.remoteStatus)
+                LabeledContent("Ynison", value: model.usesTimer ? "Выключен" : model.remoteStatus)
                 LabeledContent("Токен", value: model.hasToken ? "Сохранён" : "Отсутствует")
                 LabeledContent("Устройства iOS", value: String(model.devices.count))
                 if model.mode == .ynison, let anchor = model.remoteAnchor {
@@ -35,7 +36,7 @@ struct DiagnosticsScreen: View {
                 NavigationLink("Проверка видеовыхода") { VideoRouteProbeScreen() }
                 NavigationLink("Отчёт Cityray") { CityrayDisplayReport() }
                     .accessibilityIdentifier("cityray.open")
-                NavigationLink("Текст и AirPlay") { ParkedVideoScreen(model: model) }
+                NavigationLink("Текст на внешнем экране") { ParkedVideoScreen(model: model) }
                 Text("Штатный AirPlay Video. Проверка на стоянке, отдельно от музыки. Наличие маршрута не подтверждает положение P.")
                     .font(.footnote)
             }

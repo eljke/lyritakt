@@ -32,7 +32,7 @@ final class ParkedVideoSession {
     var armed: Bool { deadline != nil }
 
     func begin(_ model: PlayerModel) {
-        if model.mode == .demo {
+        if model.usesTimer {
             let position = model.position(at: model.clock.now)
             model.setDemo(position: position >= model.demoAnchor.durationMS ? 0 : position, paused: true)
         }
@@ -85,7 +85,7 @@ final class ParkedVideoSession {
                 let now = model.clock.now
                 guard now < deadline else { stop("Время показа истекло"); return }
                 guard let target = timeline.target(anchor: model.anchor, at: now,
-                                                   freshness: .seconds(model.mode == .demo ? 86400 : 45)) else {
+                                                   freshness: .seconds(model.usesTimer ? 86400 : 45)) else {
                     if model.mode == .ynison && timeline.waitingForNextTrack(anchor: model.anchor, at: now) {
                         if video.currentItem != nil {
                             video.pause()
@@ -99,7 +99,7 @@ final class ParkedVideoSession {
                         try await Task.sleep(for: .milliseconds(150))
                         continue
                     }
-                    stop("Конец записи или потеря позиции. Показ остановлен.")
+                    stop("Показ завершён. Проверьте, играет ли песня.")
                     return
                 }
                 if video.currentItem == nil {
@@ -129,11 +129,11 @@ final class ParkedVideoSession {
                 }
                 cue = target.window.current.flatMap { $0.isEmpty ? nil : $0 } ?? "♪"
                 if player == nil { player = video }
-                status = external ? "AirPlay подключён. Проверьте выбранный экран." : "Текст на iPhone. Для другого экрана выберите совместимое устройство в AirPlay."
+                status = external ? "AirPlay подключён" : "На iPhone"
                 try await Task.sleep(for: .milliseconds(150))
             }
         } catch {
-            if !Task.isCancelled && session == id { stop("Не удалось подготовить показ. Проверьте запись и повторите.") }
+            if !Task.isCancelled && session == id { stop("Не удалось подготовить показ. Попробуйте ещё раз.") }
         }
     }
 }

@@ -13,19 +13,19 @@ struct PreviewEditor: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 16) {
                 Button("Открыть файл", systemImage: "folder") { chooseFile = true }
-                Text("Или вставьте строки с метками времени, например [00:01.50]Начало. Текст останется в памяти приложения.")
+                Text("Или вставьте текст со временем в начале каждой строки. Например, [00:01.50]Начало.")
                     .foregroundStyle(.secondary)
                     .font(.subheadline)
                 TextEditor(text: $text)
-                    .font(.body.monospaced())
+                    .font(.body)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                    .accessibilityLabel("Текст LRC")
+                    .accessibilityLabel("Текст песни")
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(.tertiary))
                 if !message.isEmpty { Text(message).foregroundStyle(.red) }
             }
             .padding()
-            .navigationTitle("Свой LRC")
+            .navigationTitle("Загрузить текст")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -37,7 +37,7 @@ struct PreviewEditor: View {
                             try model.openPreview(text)
                             dismiss()
                         } catch {
-                            message = "Проверьте метки времени и размер текста до 512 КБ."
+                            message = "Проверьте время в начале строк. Размер текста — до 512 КБ."
                         }
                     }
                     .disabled(text.isEmpty)
@@ -47,8 +47,10 @@ struct PreviewEditor: View {
                 do {
                     text = try PlayerModel.readLyrics(from: result.get())
                     message = ""
+                } catch CocoaError.userCancelled {
+                    return
                 } catch {
-                    message = "Нужен файл UTF-8 размером до 512 КБ."
+                    message = "Не удалось открыть файл. Выберите текст до 512 КБ."
                 }
             }
         }

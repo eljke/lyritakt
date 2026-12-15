@@ -7,9 +7,9 @@ final class PlayerUITests: XCTestCase {
 
     func testManualPreviewWithoutAccount() {
         let app = XCUIApplication()
-        app.launchArguments += ["--ui-demo"]
+        app.launchArguments += ["--ui-manual"]
         app.launch()
-        let preview = app.buttons["Свой LRC"]
+        let preview = app.buttons["Загрузить текст"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
         preview.tap()
         let editor = app.textViews.firstMatch
@@ -18,18 +18,21 @@ final class PlayerUITests: XCTestCase {
         editor.typeText("[00:00]First line[ ]")
         app.buttons["Показать"].tap()
         XCTAssertTrue(app.staticTexts["Текущая строка. First line[ ]"].waitForExistence(timeout: 5))
-        app.buttons["Вернуть демо"].tap()
+        app.buttons["Демо"].tap()
         XCTAssertTrue(app.staticTexts["Синий фонарь"].waitForExistence(timeout: 5))
+        app.buttons["Вручную"].tap()
+        XCTAssertTrue(app.staticTexts["Текущая строка. First line[ ]"].waitForExistence(timeout: 5))
     }
 
     func testSearchAndDiagnosticsNeedNoAccount() {
         let app = XCUIApplication()
-        app.launchArguments += ["--ui-demo"]
+        app.launchArguments += ["--ui-manual"]
         app.launch()
         let search = app.buttons["Найти текст"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
-        let lookup = app.buttons["Найти в LRCLIB"]
+        XCTAssertTrue(app.navigationBars["Поиск песни"].waitForExistence(timeout: 10))
+        let lookup = app.buttons["Найти текст"].firstMatch
         XCTAssertTrue(lookup.waitForExistence(timeout: 5))
         XCTAssertFalse(lookup.isEnabled)
         app.buttons["Закрыть"].tap()
@@ -45,7 +48,7 @@ final class PlayerUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.staticTexts["Синий фонарь"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Синтетический текст"].exists)
+        XCTAssertTrue(app.staticTexts["Пример песни"].exists)
         let pause = app.buttons["Пауза"]
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
         pause.tap()
@@ -66,7 +69,7 @@ final class PlayerUITests: XCTestCase {
     func testLabPublishesRealActivityContent() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-long-cues"]
-        app.launchArguments += ["--ui-demo"]
+        app.launchArguments += ["--activity-inspector"]
         app.launch()
         let toggle = app.buttons["lab.activity.toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
@@ -90,7 +93,7 @@ final class PlayerUITests: XCTestCase {
         slider.adjust(toNormalizedSliderPosition: 0.01)
         check(current, "Test cue A")
         app.buttons["Продолжить"].tap()
-        check(playback, "demo")
+        check(playback, "playing")
         check(current, "Test cue B", timeout: 15)
 
         let attachment = XCTAttachment(screenshot: app.screenshot())
@@ -109,11 +112,11 @@ final class PlayerUITests: XCTestCase {
         app.launch()
         app.buttons["Настройки"].tap()
         app.buttons["Диагностика"].tap()
-        let link = app.buttons["Текст и AirPlay"]
+        let link = app.buttons["Текст на внешнем экране"]
         if !link.isHittable { app.swipeUp() }
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap()
-        let start = app.buttons["Показать текст на экране"]
+        let start = app.buttons["Начать показ"]
         XCTAssertFalse(app.buttons["Собрать видео"].exists)
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         XCTAssertTrue(start.isEnabled)
@@ -246,18 +249,21 @@ final class PlayerUITests: XCTestCase {
         playPause.tap()
         checkControl("Продолжить")
 
-        app.buttons["Метрики синхронизации"].tap()
+        XCTAssertFalse(app.buttons["Метрики синхронизации"].exists)
+        XCTAssertFalse(app.staticTexts["karaoke.metrics"].exists)
+        XCTAssertTrue(app.buttons["Оформление караоке"].exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Full-screen iPhone karaoke"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        app.buttons["Закрыть караоке"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        app.buttons["Настройки"].tap()
+        app.buttons["Диагностика"].tap()
+        app.buttons["Синхронизация"].tap()
         XCTAssertTrue(app.staticTexts["karaoke.metrics"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["karaoke.controlDelay"].exists)
         XCTAssertTrue(app.buttons["karaoke.export"].exists)
-        XCTAssertTrue(app.buttons["Оформление караоке"].exists)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "Full-screen iPhone karaoke preview and local timing diagnostics"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-
-        app.buttons["Закрыть караоке"].tap()
-        XCTAssertTrue(open.waitForExistence(timeout: 5))
     }
 
     func testAutomaticPaletteKeepsTheSameTimedCue() {
@@ -283,9 +289,9 @@ final class PlayerUITests: XCTestCase {
     func testYandexModeShowsAccountSetupWithoutStartingPlayback() {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.staticTexts["Подключите аккаунт"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Подключите Яндекс Музыку"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Пауза"].exists)
-        app.buttons["Настроить подключение"].tap()
+        app.buttons["Подключить"].tap()
         XCTAssertTrue(app.secureTextFields.firstMatch.waitForExistence(timeout: 5))
     }
 }

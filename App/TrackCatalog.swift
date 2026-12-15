@@ -14,12 +14,12 @@ final class TrackCatalog {
 
         var errorDescription: String? {
             switch self {
-            case .denied: return "Сервис отклонил доступ. Проверьте права."
-            case .malformed: return "Формат ответа изменился"
-            case .missing: return "Синхронный текст для этой версии не найден. Можно открыть свой LRC."
+            case .denied: return "Сервис отказал в доступе. Выберите свой текст."
+            case .malformed: return "Не удалось прочитать ответ. Попробуйте позже."
+            case .missing: return "Для этой версии песни текста нет. Загрузите свой текст."
             case .limited: return "Слишком много запросов. Повторите позже."
             case .unavailable: return "Сервис недоступен. Проверьте сеть и повторите."
-            case .incomplete: return "Не удалось определить запись. Укажите данные вручную."
+            case .incomplete: return "Песня не найдена. Проверьте название и исполнителя."
             }
         }
     }

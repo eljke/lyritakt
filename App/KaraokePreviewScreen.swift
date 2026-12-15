@@ -55,13 +55,7 @@ struct KaraokePreviewScreen: View {
 
     let model: PlayerModel
     @State private var frame: KaraokeFrame?
-    @State private var statistics = KaraokeTimingMonitor().statistics
     @State private var controlStarted: ContinuousClock.Instant?
-    @State private var controlDelayMS: Int?
-    @State private var showMetrics = false
-    @State private var exportDocument: KaraokeMetricsDocument?
-    @State private var exporting = false
-    @State private var exportError: String?
     @AppStorage("karaoke.theme") private var theme: KaraokeTheme = .automatic
     private var accent: Color { theme == .automatic ? model.palette.highlight.color : theme.accent }
     @AppStorage("karaoke.textScale") private var textScale: KaraokeTextScale = .normal
@@ -86,21 +80,10 @@ struct KaraokePreviewScreen: View {
                 if value.durationMS > 0 { controls(value) }
             } else {
                 Spacer()
-                Text("Ожидаем актуальную позицию")
+                Text("Синхронизация…")
                     .foregroundStyle(.secondary)
                 Spacer()
             }
-            if showMetrics {
-                if compact {
-                    ScrollView { metrics }.frame(maxHeight: 116)
-                } else {
-                    metrics
-                }
-            }
-            Text("Предпросмотр на iPhone · вывод текста в CarPlay отключён")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
         }
         .padding(.horizontal, compact ? 28 : 20)
         .padding(.vertical, 12)
@@ -112,16 +95,6 @@ struct KaraokePreviewScreen: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.palette)
         .preferredColorScheme(.dark)
-        .fileExporter(isPresented: $exporting, document: exportDocument, contentType: .json,
-                      defaultFilename: "LyriTakt-diagnostics") { result in
-            if case .failure = result { exportError = "Не удалось сохранить диагностический отчёт" }
-            exportDocument = nil
-        }
-        .alert("Экспорт диагностики", isPresented: Binding(
-            get: { exportError != nil }, set: { if !$0 { exportError = nil } }
-        )) {
-            Button("Закрыть", role: .cancel) { exportError = nil }
-        } message: { Text(exportError ?? "") }
         .task(id: scenePhase) {
             guard scenePhase == .active else {
                 frame = nil
@@ -160,13 +133,6 @@ struct KaraokePreviewScreen: View {
             }
             .accessibilityLabel("Оформление караоке")
             Button {
-                showMetrics.toggle()
-            } label: {
-                Image(systemName: "chart.bar.xaxis")
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .accessibilityLabel("Метрики синхронизации")
-            Button {
                 dismiss()
             } label: {
                 Image(systemName: "xmark.circle.fill")
@@ -196,7 +162,7 @@ struct KaraokePreviewScreen: View {
                 ProgressView(value: value.cueProgress)
                     .tint(accent)
                     .frame(maxWidth: 260)
-                    .accessibilityLabel("Прогресс интервала строки")
+                    .accessibilityLabel("Прогресс строки")
             }
             if showNext, let next = value.next, !next.isEmpty {
                 Text(next)
@@ -212,24 +178,24 @@ struct KaraokePreviewScreen: View {
     private func currentText(_ value: KaraokeFrame) -> String {
         switch value.phase {
         case .singing: return value.current ?? ""
-        case .instrumental: return "Инструментальный фрагмент"
-        case .beforeFirstLine: return "До первой строки"
-        case .finished: return "Трек завершён"
-        case .noLyrics: return "Нет синхронного текста"
-        case .disconnected: return "Ожидаем свежие данные плеера"
+        case .instrumental: return "Проигрыш"
+        case .beforeFirstLine: return "Вступление"
+        case .finished: return "Песня закончилась"
+        case .noLyrics: return "Текст пока недоступен"
+        case .disconnected: return "Восстанавливаем связь…"
         }
     }
 
     @ViewBuilder
     private func controls(_ value: KaraokeFrame) -> some View {
         VStack(spacing: 5) {
-            if model.mode == .demo {
+            if model.usesTimer {
                 Slider(value: Binding(
                     get: { Double(value.positionMS) },
                     set: { updateDemo(position: Int($0), paused: model.demoAnchor.isPaused) }
                 ), in: 0...Double(value.durationMS))
                 .accessibilityIdentifier("karaoke.seek")
-                .accessibilityLabel("Позиция предпросмотра")
+                .accessibilityLabel("Позиция песни")
                 HStack {
                     Button {
                         updateDemo(position: max(0, model.position(at: model.clock.now) - 5000),
@@ -255,7 +221,7 @@ struct KaraokePreviewScreen: View {
                 .buttonStyle(.bordered)
             } else {
                 ProgressView(value: Double(value.positionMS), total: Double(value.durationMS))
-                Text(value.paused ? "Пауза в Яндекс Музыке" : "Управление в Яндекс Музыке")
+                Text(value.paused ? "Пауза в Яндекс Музыке" : "Яндекс Музыка")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -269,58 +235,12 @@ struct KaraokePreviewScreen: View {
         }
     }
 
-    private var metrics: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Локальная задержка выбора строки")
-                .font(.caption.weight(.semibold))
-            Text("Замеры: \(statistics.samples) · медиана: \(ms(statistics.medianMS)) · P95: \(ms(statistics.p95MS))")
-                .accessibilityIdentifier("karaoke.metrics")
-            Text("Макс.: \(ms(statistics.maximumMS)) · пропуски: \(statistics.skippedCues) · смены опоры: \(statistics.reanchors)")
-            Text("Реакция на управление: \(ms(controlDelayMS))")
-                .accessibilityIdentifier("karaoke.controlDelay")
-            if model.mode == .ynison {
-                Text("Подключения: \(model.syncMetrics.connectionAttempts) · кадры: \(model.syncMetrics.receivedFrames) · тайм-ауты: \(model.syncMetrics.idleTimeouts)")
-                Text("Макс. поправка опоры: \(ms(model.syncMetrics.maximumAbsoluteCorrectionMS)) · большие поправки: \(model.syncMetrics.largeCorrections)")
-            }
-            Button("Экспорт JSON", systemImage: "square.and.arrow.up") { exportMetrics() }
-                .accessibilityIdentifier("karaoke.export")
-            Text("Не измеряет звук или фактический вывод дисплея.")
-                .foregroundStyle(.secondary)
-        }
-        .font(.caption2.monospacedDigit())
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func exportMetrics() {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let report = KaraokeDiagnosticReport(
-            source: model.mode == .demo ? .demo : .ynison,
-            appVersion: version,
-            operatingSystem: UIDevice.current.systemVersion,
-            cueSampling: statistics,
-            lastControlResponseMS: controlDelayMS,
-            recovery: model.mode == .ynison ? model.syncMetrics : .init()
-        )
-        do {
-            exportDocument = KaraokeMetricsDocument(data: try report.encoded())
-            exporting = true
-        } catch {
-            exportError = "Не удалось сформировать диагностический отчёт"
-        }
-    }
-
-    private func ms(_ value: Int?) -> String {
-        value.map { "\($0) мс" } ?? "—"
-    }
-
     private func formatTime(_ milliseconds: Int) -> String {
         Duration.milliseconds(milliseconds).formatted(.time(pattern: .minuteSecond))
     }
 
     private func updateDemo(position: Int, paused: Bool) {
-        guard model.mode == .demo, scenePhase == .active else { return }
+        guard model.usesTimer, scenePhase == .active else { return }
         controlStarted = model.clock.now
         model.setDemo(position: position, paused: paused)
     }
@@ -329,8 +249,9 @@ struct KaraokePreviewScreen: View {
         var monitor = KaraokeTimingMonitor()
         var previousRevision: UUID?
         var previousSource: String?
-        statistics = monitor.statistics
-        controlDelayMS = nil
+        model.karaokeSource = model.mode == .manual ? .manual : (model.mode == .demo ? .demo : .ynison)
+        model.karaokeStatistics = monitor.statistics
+        model.karaokeDelay = nil
         while !Task.isCancelled && scenePhase == .active {
             let now = model.clock.now
             let lines = model.lines
@@ -343,14 +264,14 @@ struct KaraokePreviewScreen: View {
             }
             let anchor = model.anchor
             let next = KaraokeFrame.make(lines: lines, anchor: anchor, offsetMS: model.offsetMS, at: now,
-                                         freshness: model.mode == .demo ? .seconds(86_400) : .seconds(45))
+                                         freshness: model.usesTimer ? .seconds(86_400) : .seconds(45))
             monitor.record(frame: next, anchor: anchor, offsetMS: model.offsetMS)
             let summary = monitor.statistics
-            if statistics != summary { statistics = summary }
+            if model.karaokeStatistics != summary { model.karaokeStatistics = summary }
             if frame != next { frame = next }
             if let controlStarted {
                 let elapsed = controlStarted.duration(to: now).components
-                controlDelayMS = max(0, Int(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15))
+                model.karaokeDelay = max(0, Int(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15))
                 self.controlStarted = nil
             }
             do {

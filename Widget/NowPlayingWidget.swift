@@ -72,7 +72,7 @@ private struct LyricCard: View {
     private var current: some View {
         HStack(alignment: .top, spacing: 4) {
             if paused { Image(systemName: "pause.fill").font(.caption2).accessibilityLabel("Пауза") }
-            Text(lyrics.current.map { $0.isEmpty ? "Инструментальный фрагмент" : $0 } ?? "До первой строки")
+            Text(lyrics.current.map { $0.isEmpty ? "Проигрыш" : $0 } ?? "Вступление")
                 .font(.headline.weight(.semibold))
                 .lineLimit(2)
                 .minimumScaleFactor(0.75)
@@ -117,14 +117,14 @@ private struct TrackCard: View {
 private func status(_ context: ActivityViewContext<PlayerActivity>) -> String {
     if context.state.manual == true {
         if context.state.playback == .disconnected || (context.isStale && context.state.timer != nil) { return "Завершено" }
-        return context.state.playback == .paused ? "Таймер на паузе" : "Ручной таймер"
+        return context.state.playback == .paused ? "Пауза" : "Ручной таймер"
     }
-    if context.isStale { return "Данные устарели" }
+    if context.isStale { return "Откройте LyriTakt" }
     switch context.state.playback {
     case .playing: return "Сейчас играет"
     case .paused: return "Пауза"
-    case .disconnected: return "Связь приостановлена"
-    case .demo: return "Демонстрация"
+    case .disconnected: return "Нет связи"
+    case .demo: return "Демо"
     }
 }
 
