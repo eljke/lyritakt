@@ -6,8 +6,10 @@ struct LyriTaktApp: App {
     var body: some Scene {
         WindowGroup {
             PlayerScreen()
-                .tint(Color(red: 0.77, green: 0.55, blue: 0.21))
+                .tint(Color.accentColor)
                 #if targetEnvironment(simulator)
+                .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("--ui-dark") ? .dark :
+                                      (ProcessInfo.processInfo.arguments.contains("--ui-light") ? .light : nil))
                 .task {
                     guard ProcessInfo.processInfo.arguments.contains("--render-demo-video") else { return }
                     let demo = PlayerModel()

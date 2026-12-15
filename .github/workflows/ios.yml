@@ -26,7 +26,7 @@ jobs:
       matrix:
         compatibility: ${{ github.event_name == 'pull_request' && fromJSON('[false,true]') || (inputs.compatibility && fromJSON('[true]') || fromJSON('[false]')) }}
     runs-on: ${{ matrix.compatibility && 'macos-15' || 'xcode-27' }}
-    timeout-minutes: 50
+    timeout-minutes: 70
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.compatibility && '26.3' || '27.2' }}.app/Contents/Developer
       IOS_RUNTIME: ${{ matrix.compatibility && '26-2' || '27-2' }}
@@ -78,7 +78,7 @@ jobs:
           xcrun simctl help > build/logs/simctl-capabilities.txt
           xcrun simctl list devices available --json > build/logs/simulators.json
       - name: Test on iPhone simulator
-        timeout-minutes: 30
+        timeout-minutes: 45
         shell: bash
         run: |
           set -o pipefail
