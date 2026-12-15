@@ -13,6 +13,8 @@ final class YnisonTests: XCTestCase {
         let device = try XCTUnwrap(full["device"] as? [String: Any])
         let capabilities = try XCTUnwrap(device["capabilities"] as? [String: Any])
         XCTAssertEqual(capabilities["canBePlayer"] as? Bool, false)
+        XCTAssertEqual(capabilities["canBeRemoteController"] as? Bool, true)
+        XCTAssertNotNil(device["volumeInfo"] as? [String: Any])
     }
 
     func testRedirectRejectsOtherOriginsAndInjectsTicketOnlyIntoApprovedHost() throws {
@@ -90,13 +92,45 @@ final class YnisonTests: XCTestCase {
         XCTAssertNil(state.phoneID(preferred: "missing"))
     }
 
-    func testMissingProgressIsUnknownButExplicitZeroIsValid() throws {
+    func testOmittedProtoProgressDefaultsToZero() throws {
         let frame = String(decoding: fixture(), as: UTF8.self)
         let missing = frame.replacingOccurrences(of: #""progressMs":"3000","#, with: "")
         let zero = frame.replacingOccurrences(of: #""progressMs":"3000""#, with: #""progressMs":"0""#)
         let now = ContinuousClock().now
-        XCTAssertNil(try YnisonWire.state(from: Data(missing.utf8), observedAt: now).anchor)
+        XCTAssertEqual(try YnisonWire.state(from: Data(missing.utf8), observedAt: now).anchor?.positionMS, 4000)
         XCTAssertEqual(try YnisonWire.state(from: Data(zero.utf8), observedAt: now).anchor?.positionMS, 4000)
+    }
+
+    func testActivePhoneIsSelectedAmongMultipleIOSDevices() throws {
+        let data = String(decoding: fixture(extraDevices: #", {"info":{"deviceId":"tablet","type":"IOS"}}"#), as: UTF8.self)
+            .replacingOccurrences(of: #""activeDeviceIdOptional":"head-unit""#, with: #""activeDeviceIdOptional":"phone""#)
+        let state = try YnisonWire.state(from: Data(data.utf8), observedAt: ContinuousClock().now)
+        XCTAssertEqual(state.phoneID(preferred: nil), "phone")
+        XCTAssertEqual(state.phoneID(preferred: "tablet"), "tablet")
+        XCTAssertTrue(state.activeDeviceKnown)
+    }
+
+    func testKeepAliveParametersAndBounds() throws {
+        let valid = Data(#"{"host":"node.music.yandex.ru","redirect_ticket":"fixture","session_id":"123","keep_alive_params":{"keep_alive_time_seconds":15,"keep_alive_timeout_seconds":8}}"#.utf8)
+        let redirect = try YnisonWire.redirect(from: valid)
+        XCTAssertEqual(redirect.keepAliveSeconds, 15)
+        XCTAssertEqual(redirect.keepAliveTimeoutSeconds, 8)
+        let invalid = Data(#"{"host":"node.music.yandex.ru","redirectTicket":"fixture","sessionId":"123","keepAliveParams":{"keepAliveTimeSeconds":-1,"keepAliveTimeoutSeconds":99999}}"#.utf8)
+        let fallback = try YnisonWire.redirect(from: invalid)
+        XCTAssertEqual(fallback.keepAliveSeconds, 20)
+        XCTAssertEqual(fallback.keepAliveTimeoutSeconds, 20)
+    }
+
+    func testNoActiveDeviceDoesNotEraseQueueEvidence() throws {
+        let frame = String(decoding: fixture(), as: UTF8.self)
+            .replacingOccurrences(of: #""activeDeviceIdOptional":"head-unit","#, with: "")
+        let state = try YnisonWire.state(from: Data(frame.utf8), observedAt: ContinuousClock().now)
+        XCTAssertNil(state.activeID)
+        XCTAssertFalse(state.activeDeviceKnown)
+        XCTAssertEqual(state.queueItemCount, 1)
+        XCTAssertTrue(state.hasStatus)
+        XCTAssertNotNil(state.track)
+        XCTAssertNotNil(state.anchor)
     }
 
     func testPauseAndStalePositionStayStill() {
