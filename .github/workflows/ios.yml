@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   ios:
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'experiment/parked-lyrics-activity' || github.head_ref == 'experiment/background-sync' || github.head_ref == 'experiment/cityray-display' || github.head_ref == 'experiment/karaoke-preview' || github.head_ref == 'experiment/sync-refinement' || github.head_ref == 'experiment/release-candidate'))
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'experiment/parked-lyrics-activity' || github.head_ref == 'experiment/background-sync' || github.head_ref == 'experiment/cityray-display' || github.head_ref == 'experiment/karaoke-preview' || github.head_ref == 'experiment/sync-refinement' || github.head_ref == 'experiment/release-candidate' || github.head_ref == 'feature/yandex-lyrics-carplay-release'))
     strategy:
       fail-fast: false
       matrix:
