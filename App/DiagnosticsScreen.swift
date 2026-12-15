@@ -16,6 +16,10 @@ struct DiagnosticsScreen: View {
                 LabeledContent("Токен", value: model.hasToken ? "Сохранён" : "Отсутствует")
                 LabeledContent("Устройства iOS", value: "Онлайн: \(model.devices.count) из \(model.knownIOSCount)")
                 LabeledContent("Кадры Ynison", value: String(model.syncMetrics.receivedFrames))
+                if !model.lastYnisonStateSummary.isEmpty {
+                    Text(model.lastYnisonStateSummary).font(.footnote)
+                        .textSelection(.enabled)
+                }
                 if let diagnostic = model.lastYnisonDiagnostic {
                     LabeledContent("Этап", value: diagnostic.stage.title)
                     LabeledContent("Ошибка", value: diagnostic.reason.title)
