@@ -135,9 +135,14 @@ final class PlayerUITests: XCTestCase {
         attachment.name = "Timed H264 preview on iPhone simulator"
         attachment.lifetime = .keepAlways
         add(attachment)
-        app.buttons["Завершить показ"].tap()
+        let stop = app.buttons["Завершить показ"]
+        stop.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 5))
-        XCTAssertFalse(start.isEnabled)
+        XCTAssertTrue(start.isEnabled)
+        XCTAssertFalse(first.exists)
+        start.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["video.ready"].waitForExistence(timeout: 45))
     }
 
     func testVideoProbePreparesLocalMovie() {
