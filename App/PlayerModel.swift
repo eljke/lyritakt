@@ -499,7 +499,7 @@ final class PlayerModel {
                         offsetMS = saved.offsetMS
                     }
                 } catch {
-                    libraryMessage = "Не удалось открыть сохранённый LRC"
+                    libraryMessage = "Не удалось открыть сохранённый текст. Загрузите его ещё раз."
                 }
             }
         }

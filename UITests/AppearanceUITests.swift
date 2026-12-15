@@ -24,6 +24,9 @@ final class AppearanceUITests: XCTestCase {
 
         if player {
             save("song", app.buttons["karaoke.open"])
+            let cue = app.staticTexts["Текущая строка. Test cue A"]
+            XCTAssertTrue(cue.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(cue.frame))
             app.buttons["karaoke.open"].tap()
             save("karaoke", app.staticTexts["karaoke.current"])
             XCTAssertFalse(app.staticTexts["karaoke.metrics"].exists)

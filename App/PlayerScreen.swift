@@ -7,6 +7,9 @@ import UIKit
 @MainActor
 struct PlayerScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var wide: Bool { verticalSizeClass == .compact && !typeSize.isAccessibilitySize }
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = PlayerModel()
@@ -35,7 +38,7 @@ struct PlayerScreen: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: wide ? 14 : 22) {
                     Picker("Источник", selection: $model.mode) {
                         ForEach(PlayerModel.Mode.allCases) { mode in
                             Text(mode.label).tag(mode)
@@ -71,7 +74,7 @@ struct PlayerScreen: View {
                     if model.mode == .manual { manualActions }
                 }
                 .padding()
-                .frame(maxWidth: 620)
+                .frame(maxWidth: wide ? 860 : 620)
                 .frame(maxWidth: .infinity)
             }
             .background {
@@ -211,67 +214,74 @@ struct PlayerScreen: View {
         let stale = model.mode == .ynison && (!running || model.remoteAnchor?.isStale(at: time) == true)
         let frame = KaraokeFrame.make(lines: model.lines, anchor: model.anchor, offsetMS: model.offsetMS,
                                       at: time, freshness: model.usesTimer ? .seconds(86_400) : .seconds(45))
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 16) {
-                Group {
-                    if let image = model.artwork?.image {
-                        Image(uiImage: image).resizable().scaledToFill()
-                    } else {
-                        ZStack {
-                            model.palette.background.color
-                            Image(systemName: "waveform").font(.largeTitle).foregroundStyle(.white)
+        let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+                          : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+        return layout {
+            VStack(alignment: .leading, spacing: wide ? 6 : 14) {
+                HStack(spacing: 16) {
+                    Group {
+                        if let image = model.artwork?.image {
+                            Image(uiImage: image).resizable().scaledToFill()
+                        } else {
+                            ZStack {
+                                model.palette.background.color
+                                Image(systemName: "waveform").font(.largeTitle).foregroundStyle(.white)
+                            }
+                        }
+                    }
+                    .frame(width: wide ? 52 : 76, height: wide ? 52 : 76)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.title)
+                            .font(.title2.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        if !model.byline.isEmpty {
+                            Text(model.byline).foregroundStyle(.secondary)
+                        }
+                        if model.mode == .ynison {
+                            Label(stale ? "Обновляем песню…" : model.remoteStatus, systemImage: stale ? "clock" : "iphone")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
-                .frame(width: 76, height: 76)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(model.title)
-                        .font(.title2.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    if !model.byline.isEmpty {
-                        Text(model.byline).foregroundStyle(.secondary)
+
+                if let anchor = model.anchor, !stale {
+                    if model.usesTimer {
+                        Slider(value: Binding(
+                            get: { Double(position) },
+                            set: { model.setDemo(position: Int($0), paused: anchor.isPaused) }
+                        ), in: 0...Double(anchor.durationMS))
+                        .accessibilityLabel("Позиция таймера")
+                        Text(Duration.milliseconds(position).formatted(.time(pattern: .minuteSecond)))
+                            .monospacedDigit()
+                            .font(.caption)
+                        ViewThatFits(in: .horizontal) {
+                            HStack { demoControls(position: position, paused: anchor.isPaused) }
+                            VStack(alignment: .leading) { demoControls(position: position, paused: anchor.isPaused) }
+                        }
+                        .buttonStyle(.bordered)
+                    } else {
+                        ProgressView(value: Double(position), total: Double(anchor.durationMS))
+                            .accessibilityLabel("Позиция воспроизведения")
                     }
-                    if model.mode == .ynison {
-                        Label(stale ? "Обновляем песню…" : model.remoteStatus, systemImage: stale ? "clock" : "iphone")
-                            .font(.subheadline)
+                    if !model.lines.isEmpty && (model.mode == .ynison || model.lyricsLabel == "LRCLIB") {
+                        Text(model.lyricsLabel).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if model.mode == .manual && anchor.isPaused && position == 0 {
+                        Text("Запустите таймер вместе с песней.")
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
             }
-
-            if let anchor = model.anchor, !stale {
-                if model.usesTimer {
-                    Slider(value: Binding(
-                        get: { Double(position) },
-                        set: { model.setDemo(position: Int($0), paused: anchor.isPaused) }
-                    ), in: 0...Double(anchor.durationMS))
-                    .accessibilityLabel("Позиция таймера")
-                    Text(Duration.milliseconds(position).formatted(.time(pattern: .minuteSecond)))
-                        .monospacedDigit()
-                        .font(.caption)
-                    ViewThatFits(in: .horizontal) {
-                        HStack { demoControls(position: position, paused: anchor.isPaused) }
-                        VStack(alignment: .leading) { demoControls(position: position, paused: anchor.isPaused) }
-                    }
-                    .buttonStyle(.bordered)
-                } else {
-                    ProgressView(value: Double(position), total: Double(anchor.durationMS))
-                        .accessibilityLabel("Позиция воспроизведения")
-                }
-                if !model.lines.isEmpty && model.mode != .demo {
-                    Text(model.lyricsLabel).font(.caption).foregroundStyle(.secondary)
-                }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !stale {
                 if frame.phase == .finished {
                     Text("Песня закончилась").foregroundStyle(.secondary)
                 } else if frame.phase != .disconnected && frame.phase != .noLyrics {
                     lyricCard(index: frame.index)
-                }
-                if model.mode == .manual && anchor.isPaused && position == 0 {
-                    Text("Запустите таймер вместе с песней.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -318,7 +328,7 @@ struct PlayerScreen: View {
             insertion: .move(edge: .bottom).combined(with: .opacity),
             removal: .move(edge: .top).combined(with: .opacity)
         ))
-        .frame(maxWidth: .infinity, minHeight: 140, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: wide ? 108 : 140, alignment: .leading)
         .clipped()
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: index)
         .padding(22)
@@ -486,7 +496,7 @@ private struct SettingsScreen: View {
                     Text("Привязанные к трекам файлы остаются на iPhone после выхода из аккаунта.")
                         .font(.footnote)
                     Button("Очистить библиотеку", role: .destructive) { confirmErase = true }
-                        .confirmationDialog("Удалить все сохранённые тексты и поправки?", isPresented: $confirmErase) {
+                        .confirmationDialog("Удалить все тексты и настройки сдвига?", isPresented: $confirmErase) {
                             Button("Удалить всё", role: .destructive) {
                                 do { try model.eraseLibrary() }
                                 catch { message = "Не удалось очистить библиотеку" }
