@@ -1,8 +1,10 @@
 name: iOS build
 
 on:
+  push:
+    branches: [master, 'release/**', feature/yandex-lyrics-carplay-release, fix/ynison-observer-sync]
   pull_request:
-    branches: [master, experiment/parked-lyrics-activity, experiment/background-sync, experiment/cityray-display, experiment/karaoke-preview, experiment/sync-refinement]
+    branches: [master, 'release/**', feature/yandex-lyrics-carplay-release, experiment/parked-lyrics-activity, experiment/background-sync, experiment/cityray-display, experiment/karaoke-preview, experiment/sync-refinement]
     types: [opened, synchronize, reopened]
   workflow_dispatch:
     inputs:
@@ -10,21 +12,25 @@ on:
         description: Test on iOS 26.2 with Xcode 26.3
         type: boolean
         default: false
+      publish_prerelease:
+        description: Publish a prerelease after successful CI (trusted branches only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: lyritakt-${{ github.ref }}-${{ inputs.compatibility }}
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+  group: lyritakt-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.compatibility }}-${{ inputs.publish_prerelease }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   ios:
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'experiment/parked-lyrics-activity' || github.head_ref == 'experiment/background-sync' || github.head_ref == 'experiment/cityray-display' || github.head_ref == 'experiment/karaoke-preview' || github.head_ref == 'experiment/sync-refinement' || github.head_ref == 'experiment/release-candidate' || github.head_ref == 'feature/yandex-lyrics-carplay-release'))
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
-        compatibility: ${{ github.event_name == 'pull_request' && fromJSON('[false,true]') || (inputs.compatibility && fromJSON('[true]') || fromJSON('[false]')) }}
+        compatibility: ${{ github.event_name == 'pull_request' && fromJSON('[false,true]') || ((github.event_name == 'push' || inputs.publish_prerelease || inputs.compatibility) && fromJSON('[true]') || fromJSON('[false]')) }}
     runs-on: ${{ matrix.compatibility && 'macos-15' || 'xcode-27' }}
     timeout-minutes: 70
     env:
@@ -35,6 +41,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Swift core tests
+        run: swift test
       - name: Generate project
         shell: bash
         run: |
@@ -56,6 +64,7 @@ jobs:
       - name: Build and verify unsigned iPhoneOS IPA
         shell: bash
         run: |
+          set -o pipefail
           xcodebuild -project YandexLyrics.xcodeproj -scheme YandexLyrics \
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
@@ -143,3 +152,44 @@ jobs:
             build/Tests.xcresult/
             build/screenshots/
           retention-days: 14
+
+  publish:
+    needs: ios
+    if: >-
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_prerelease))
+      && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/release/')
+      || github.ref == 'refs/heads/feature/yandex-lyrics-carplay-release'
+      || github.ref == 'refs/heads/fix/ynison-observer-sync')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Publish CI-verified IPA as a prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name LyriTakt-CI-passed-ios26 --dir release
+          cd release
+          sha256sum -c SHA256SUMS.txt
+          version="$(python3 - <<'PY'
+          import json, os, re
+          with open("build-manifest.json", encoding="utf-8") as f:
+              m = json.load(f)
+          assert m["commit"] == os.environ["GITHUB_SHA"]
+          assert str(m["runID"]) == os.environ["GITHUB_RUN_ID"]
+          assert m["simulatorTestsPassed"] is True and m["unsigned"] is True
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", m["version"])
+          print(m["version"])
+          PY
+          )"
+          tag="v${version}-ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+          printf '%s\n' "Experimental unsigned iOS 26+ build. Swift core and iOS 26 simulator tests passed." \
+            "Real-device Ynison playback, background operation and physical CarPlay are not validated by CI." \
+            "Install the IPA with your usual signing method. Commit: $GITHUB_SHA." \
+            "CI: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > notes.txt
+          gh release create "$tag" LyriTakt-unsigned.ipa SHA256SUMS.txt build-manifest.json \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "LyriTakt $version · CI $GITHUB_RUN_ID" --notes-file notes.txt --generate-notes
