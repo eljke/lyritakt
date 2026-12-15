@@ -14,6 +14,8 @@ public enum YnisonWire {
         public let host: String
         let ticket: String
         let session: String
+        public let keepAliveSeconds: Int
+        public let keepAliveTimeoutSeconds: Int
     }
 
     public struct Device: Equatable, Identifiable {
@@ -33,10 +35,18 @@ public enum YnisonWire {
         public let activeID: String?
         public let track: Track?
         public let anchor: PlaybackAnchor?
+        public let queueItemCount: Int
+        public let hasStatus: Bool
+
+        public var activeDeviceKnown: Bool {
+            guard let activeID else { return false }
+            return devices.contains { $0.id == activeID }
+        }
 
         public func phoneID(preferred: String?) -> String? {
             let phones = devices.filter { $0.isIOS && $0.isOnline }.map(\.id)
             if let preferred { return phones.contains(preferred) ? preferred : nil }
+            if let activeID, phones.contains(activeID) { return activeID }
             return phones.count == 1 ? phones.first : nil
         }
     }
@@ -48,7 +58,12 @@ public enum YnisonWire {
               let session = integer(object.wire("sessionId", "session_id")), session != 0 else {
             throw YnisonFailure.invalidResponse
         }
-        return Redirect(host: host.lowercased(), ticket: ticket, session: String(session))
+        let keepAlive = object.wire("keepAliveParams", "keep_alive_params") as? [String: Any]
+        let interval = integer(keepAlive?.wire("keepAliveTimeSeconds", "keep_alive_time_seconds")) ?? 20
+        let timeout = integer(keepAlive?.wire("keepAliveTimeoutSeconds", "keep_alive_timeout_seconds")) ?? 20
+        return Redirect(host: host.lowercased(), ticket: ticket, session: String(session),
+                        keepAliveSeconds: (1...300).contains(interval) ? interval : 20,
+                        keepAliveTimeoutSeconds: (1...120).contains(timeout) ? timeout : 20)
     }
 
     static func validHost(_ host: String) -> Bool {
@@ -99,12 +114,13 @@ public enum YnisonWire {
                 "playerState": [
                     "playerQueue": [
                         "currentPlayableIndex": -1, "options": ["repeatMode": "NONE"],
-                        "version": ["deviceId": deviceID], "entityType": "VARIOUS"
+                        "version": ["deviceId": deviceID], "entityType": "VARIOUS", "fromOptional": ""
                     ],
                     "status": ["paused": true, "playbackSpeed": 1, "version": ["deviceId": deviceID]]
                 ],
                 "device": [
                     "capabilities": ["canBePlayer": false, "canBeRemoteController": true],
+                    "volumeInfo": [String: Any](),
                     "info": ["deviceId": deviceID, "type": "WEB", "title": "Lyrics Companion", "appName": "Lyrics Companion"]
                 ]
             ]
@@ -123,7 +139,8 @@ public enum YnisonWire {
             let isIOS = info["type"] as? String == "IOS" || integer(info["type"]) == 3
             return Device(id: id, title: info["title"] as? String ?? "", isIOS: isIOS, isOnline: row.wire("isOffline", "is_offline") as? Bool != true)
         }
-        let activeID = object.wire("activeDeviceIdOptional", "active_device_id_optional") as? String
+        let reportedActiveID = object.wire("activeDeviceIdOptional", "active_device_id_optional") as? String
+        let activeID = reportedActiveID.flatMap { $0.isEmpty ? nil : $0 }
         let player = object.wire("playerState", "player_state") as? [String: Any]
         let queue = player?.wire("playerQueue", "player_queue") as? [String: Any]
         let list = queue?.wire("playableList", "playable_list") as? [[String: Any]] ?? []
@@ -132,7 +149,8 @@ public enum YnisonWire {
         let index = integer(reportedIndex) ?? (reportedIndex == nil ? 0 : -1)
         let track = list.indices.contains(index) ? parseTrack(list[index]) : nil
         let anchor = player.flatMap { parseAnchor($0, frameMS: integer(object.wire("timestampMs", "timestamp_ms")), observedAt: observedAt) }
-        return State(devices: devices, activeID: activeID, track: track, anchor: anchor)
+        return State(devices: devices, activeID: activeID, track: track, anchor: anchor,
+                     queueItemCount: list.count, hasStatus: player?["status"] is [String: Any])
     }
 
     private static func parseTrack(_ item: [String: Any]) -> Track? {
@@ -145,7 +163,10 @@ public enum YnisonWire {
     private static func parseAnchor(_ player: [String: Any], frameMS: Int?, observedAt: ContinuousClock.Instant) -> PlaybackAnchor? {
         guard let status = player["status"] as? [String: Any],
               let duration = integer(status.wire("durationMs", "duration_ms")), (1...86_400_000).contains(duration) else { return nil }
-        guard let progress = integer(status.wire("progressMs", "progress_ms")), (0...duration).contains(progress) else { return nil }
+        let reportedProgress = status.wire("progressMs", "progress_ms")
+        // Proto3 JSON omits zero-valued scalars; reject malformed explicit values.
+        guard let progress = reportedProgress == nil ? 0 : integer(reportedProgress),
+              (0...duration).contains(progress) else { return nil }
         let isPaused: Bool
         if let value = status["paused"] {
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
@@ -155,9 +176,10 @@ public enum YnisonWire {
         }
         let speed: Double
         if let value = status.wire("playbackSpeed", "playback_speed") {
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                  (0.25...4).contains(number.doubleValue) else { return nil }
-            speed = number.doubleValue
+            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            let reportedSpeed = number.doubleValue
+            guard reportedSpeed == 0 || (0.25...4).contains(reportedSpeed) else { return nil }
+            speed = reportedSpeed == 0 ? 1 : reportedSpeed
         } else {
             speed = 1
         }
