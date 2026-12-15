@@ -1,0 +1,163 @@
+name: CI watchdog
+
+on:
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: lyritakt-ci-watchdog
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Retry stalled or failed runner startup
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import subprocess
+          import time
+          from urllib.parse import quote, urlencode
+
+          repo = os.environ["GH_REPO"]
+          root = f"repos/{repo}"
+          workflow = f"{root}/actions/workflows/ios.yml/runs"
+          max_attempts = 3
+          queue_timeout = 10 * 60
+          max_age = 24 * 60 * 60
+          waiting = {"queued", "pending", "waiting", "requested"}
+
+          def api(path, method="GET"):
+              result = subprocess.run(
+                  ["gh", "api", "--method", method, path],
+                  check=True, capture_output=True, text=True, timeout=30
+              )
+              return json.loads(result.stdout) if result.stdout.strip() else None
+
+          def age(value):
+              if not value:
+                  return -1
+              return (dt.datetime.now(dt.timezone.utc) -
+                      dt.datetime.fromisoformat(value.replace("Z", "+00:00"))).total_seconds()
+
+          def trusted(branch):
+              return branch in {
+                  "master", "feature/yandex-lyrics-carplay-release", "fix/ynison-observer-sync"
+              } or branch.startswith("release/")
+
+          def eligible(run):
+              branch = run.get("head_branch") or ""
+              return (trusted(branch) and run.get("event") == "push"
+                      and (run.get("head_repository") or {}).get("full_name") == repo
+                      and 0 <= age(run.get("created_at")) <= max_age
+                      and 1 <= run.get("run_attempt", 0) < max_attempts)
+
+          def latest(run):
+              if not eligible(run):
+                  return False
+              branch = run["head_branch"]
+              head = api(f"{root}/branches/{quote(branch, safe='')}")
+              if head["commit"]["sha"] != run["head_sha"]:
+                  return False
+              newest = api(workflow + "?" + urlencode({
+                  "branch": branch, "event": "push", "per_page": 1
+              }))["workflow_runs"]
+              return bool(newest and newest[0]["id"] == run["id"])
+
+          def jobs(run):
+              return api(f"{root}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")["jobs"]
+
+          def ios_jobs(items):
+              return [job for job in items if job.get("name", "").startswith("ios (")]
+
+          def stalled(run, items):
+              if run["status"] not in waiting | {"in_progress"}:
+                  return False
+              # No running job is interrupted; only an unstarted iOS runner.
+              return (bool(ios_jobs(items))
+                      and all(job["status"] in waiting for job in items)
+                      and all(not job.get("steps") for job in items)
+                      and all(age(job.get("created_at") or run.get("updated_at")) >= queue_timeout
+                              for job in ios_jobs(items)))
+
+          def startup_failure(run, items):
+              if run["status"] != "completed" or run.get("conclusion") not in {"failure", "startup_failure", "timed_out"}:
+                  return False
+              if not items:
+                  return run.get("conclusion") == "startup_failure"
+              targets = ios_jobs(items)
+              if not targets or any(job["status"] != "completed" for job in items):
+                  return False
+              # Never retry source, compiler, simulator, tests or release failures.
+              return all(
+                  job.get("conclusion") in {"failure", "startup_failure", "timed_out"}
+                  and (not job.get("steps") or all(
+                      step.get("name") == "Set up job" or step.get("conclusion") in {None, "skipped"}
+                      for step in job["steps"]
+                  ))
+                  for job in targets
+              )
+
+          def process(run):
+              if not latest(run):
+                  return
+              path = f"{root}/actions/runs/{run['id']}"
+              current = api(path)
+              if current["run_attempt"] != run["run_attempt"] or not eligible(current):
+                  return
+              items = jobs(current)
+              retry = startup_failure(current, items)
+              if stalled(current, items):
+                  # Recheck immediately before cancelling to reduce assignment races.
+                  current = api(path)
+                  if current["run_attempt"] != run["run_attempt"] or not latest(current) or not stalled(current, jobs(current)):
+                      return
+                  print(f"Cancel queued run {run['id']} attempt {run['run_attempt']}", flush=True)
+                  api(path + "/cancel", "POST")
+                  for _ in range(24):
+                      time.sleep(5)
+                      current = api(path)
+                      if current["status"] == "completed":
+                          break
+                  retry = (current["status"] == "completed"
+                           and current.get("conclusion") == "cancelled"
+                           and current["run_attempt"] == run["run_attempt"]
+                           and all(not job.get("steps") or all(
+                               step.get("conclusion") in {None, "skipped", "cancelled"}
+                               for step in job["steps"]
+                           ) for job in jobs(current)))
+              if retry and latest(current) and current["run_attempt"] == run["run_attempt"]:
+                  print(f"Retry run {run['id']} attempt {run['run_attempt'] + 1}", flush=True)
+                  api(path + "/rerun", "POST")
+
+          cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=max_age)).strftime("%Y-%m-%dT%H:%M:%SZ")
+          recent = api(workflow + "?" + urlencode({
+              "event": "push", "created": ">=" + cutoff, "per_page": 100
+          }))["workflow_runs"]
+          seen = set()
+          for run in recent:
+              branch = run.get("head_branch")
+              if branch in seen:
+                  continue
+              seen.add(branch)
+              if not eligible(run):
+                  continue
+              try:
+                  process(run)
+              except (subprocess.SubprocessError, KeyError, ValueError) as error:
+                  print(f"Watchdog could not inspect/retry {run['id']}: {type(error).__name__}", flush=True)
+          PY
