@@ -222,6 +222,22 @@ final class YnisonTests: XCTestCase {
         return try YnisonWire.state(from: data, observedAt: time)
     }
 
+    func testRecentIOSQueueCanIdentifyMissingStatusAuthor() throws {
+        let data = String(decoding: fixture(), as: UTF8.self)
+            .replacingOccurrences(of: #""activeDeviceIdOptional":"head-unit","#, with: "")
+            .replacingOccurrences(of: #""playerQueue":{"playableList""#,
+                                  with: #""playerQueue":{"version":{"deviceId":"phone","timestampMs":"1700000001000"},"playableList""#)
+        let state = try YnisonWire.state(from: Data(data.utf8), observedAt: ContinuousClock().now)
+        let now = 1_700_000_005_000
+        XCTAssertEqual(state.queueSource, "iOS")
+        XCTAssertEqual(state.playbackPhoneID(preferred: nil, nowMS: now), "phone")
+        XCTAssertEqual(state.phoneRejectionReason(preferred: nil, nowMS: now), "нет")
+        let conflicting = data.replacingOccurrences(of: #""version":{"timestampMs":"1700000001000"}"#,
+                                                      with: #""version":{"deviceId":"head-unit","timestampMs":"1700000001000"}"#)
+        let other = try YnisonWire.state(from: Data(conflicting.utf8), observedAt: ContinuousClock().now)
+        XCTAssertNil(other.playbackPhoneID(preferred: nil, nowMS: now))
+    }
+
     func testPauseAndStalePositionStayStill() {
         let time = ContinuousClock().now
         let paused = PlaybackAnchor(positionMS: 1000, durationMS: 50_000, isPaused: true, speed: 1, observedAt: time)

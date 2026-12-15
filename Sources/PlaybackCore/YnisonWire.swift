@@ -40,6 +40,20 @@ public enum YnisonWire {
         public let statusDeviceID: String?
         public let statusTimestampMS: Int?
         public let frameTimestampMS: Int?
+        public let queueDeviceID: String?
+        public let queueTimestampMS: Int?
+
+        public var queueSource: String {
+            guard let queueDeviceID else { return "нет" }
+            guard let device = devices.first(where: { $0.id == queueDeviceID }) else { return "не в списке" }
+            return device.isIOS ? "iOS" : "другое"
+        }
+
+        public var queueAgeMS: Int? {
+            guard let frameTimestampMS, let queueTimestampMS,
+                  queueTimestampMS > 0, frameTimestampMS >= queueTimestampMS else { return nil }
+            return frameTimestampMS - queueTimestampMS
+        }
 
         public var statusSource: String {
             guard let statusDeviceID else { return "missing" }
@@ -61,7 +75,10 @@ public enum YnisonWire {
                       devices.contains(where: { $0.id == activeID && $0.isIOS }) else { return nil }
                 return activeID
             }
-            guard let source = statusDeviceID, preferred == nil || preferred == source,
+            // A recent queue authored by iOS may identify the player when the
+            // status does not identify an author. Never override a conflicting author.
+            let queueCandidate = queueAgeMS.map { $0 <= 90_000 } == true ? queueDeviceID : nil
+            guard let source = statusDeviceID ?? queueCandidate, preferred == nil || preferred == source,
                   devices.contains(where: { $0.id == source && $0.isIOS }),
                   track != nil, let anchor, let age = statusAgeMS,
                   let frame = frameTimestampMS, nowMS > 0, frame > 0,
@@ -84,6 +101,24 @@ public enum YnisonWire {
             return "ynison-account"
         }
 
+        public func phoneRejectionReason(preferred: String?, nowMS: Int) -> String {
+            if playbackPhoneID(preferred: preferred, nowMS: nowMS) != nil { return "нет" }
+            if let activeID {
+                if let preferred, preferred != activeID { return "выбрано другое устройство" }
+                return "активное устройство не iOS или отсутствует в списке"
+            }
+            if let statusDeviceID {
+                if let preferred, preferred != statusDeviceID { return "автор статуса не выбранный iPhone" }
+                if !devices.contains(where: { $0.id == statusDeviceID && $0.isIOS }) { return "автор статуса не определён как iOS" }
+            } else if queueAgeMS.map({ $0 <= 90_000 }) != true || queueSource != "iOS" {
+                return "нет active ID и свежего автора iOS"
+            }
+            if track == nil || anchor == nil { return "нет трека или позиции" }
+            guard let age = statusAgeMS, let frame = frameTimestampMS,
+                  abs(Double(nowMS) - Double(frame)) <= 120_000 else { return "нет актуальной метки времени" }
+            return "устаревший статус (\(age / 1000) с) или несовместимый источник"
+        }
+
         public var activeDeviceKnown: Bool {
             guard let activeID else { return false }
             return devices.contains { $0.id == activeID }
@@ -97,7 +132,7 @@ public enum YnisonWire {
         }
     }
 
-    // Only used in the opt-in account-wide mode. Paused snapshots are
+    // Used after source selection. Paused snapshots are
     // extrapolated only after observed progress consistent with playback.
     public struct AccountPlaybackTracker {
         private var previous: State?
@@ -255,10 +290,14 @@ public enum YnisonWire {
         let frameMS = integer(object.wire("timestampMs", "timestamp_ms"))
         let sourceID = (version?.wire("deviceId", "device_id") as? String).flatMap { $0.isEmpty ? nil : $0 }
         let statusMS = integer(version?.wire("timestampMs", "timestamp_ms"))
+        let queueVersion = queue?["version"] as? [String: Any]
+        let queueID = (queueVersion?.wire("deviceId", "device_id") as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let queueMS = integer(queueVersion?.wire("timestampMs", "timestamp_ms"))
         let anchor = player.flatMap { parseAnchor($0, frameMS: frameMS, observedAt: observedAt) }
         return State(devices: devices, activeID: activeID, track: track, anchor: anchor,
                      queueItemCount: list.count, hasStatus: status != nil,
-                     statusDeviceID: sourceID, statusTimestampMS: statusMS, frameTimestampMS: frameMS)
+                     statusDeviceID: sourceID, statusTimestampMS: statusMS, frameTimestampMS: frameMS,
+                     queueDeviceID: queueID, queueTimestampMS: queueMS)
     }
 
     private static func parseTrack(_ item: [String: Any]) -> Track? {

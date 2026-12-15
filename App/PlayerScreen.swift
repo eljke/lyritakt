@@ -389,6 +389,9 @@ struct PlayerScreen: View {
                     Button("Повторить поиск") { model.retryLyrics() }
                 }
             } else {
+                if !model.lyricsDurationWarning.isEmpty {
+                    Text(model.lyricsDurationWarning).font(.footnote).foregroundStyle(.secondary)
+                }
                 Stepper(value: Binding(get: { model.offsetMS }, set: { model.setOffset($0) }), in: -5000...5000, step: 250) {
                     Text("Сдвиг текста \(Double(model.offsetMS) / 1000, format: .number.precision(.fractionLength(2))) с")
                 }

@@ -39,6 +39,11 @@ final class PlayerModel {
         didSet { if oldValue != onlineLines { lyricsRevision = UUID() } }
     }
     private(set) var searchStatus = ""
+    var lyricsDurationWarning: String {
+        guard mode == .ynison, let recording = remoteTrack?.recording, let anchor = remoteAnchor,
+              abs(recording.durationMS - anchor.durationMS) > 2000 else { return "" }
+        return "Длительность в плеере и каталоге различается. Текст может идти не в такт."
+    }
     let originalLyrics = YandexLyricsProvider()
     var autoSearch = UserDefaults.standard.bool(forKey: "lrclib.optIn") {
         didSet {
@@ -367,15 +372,11 @@ final class PlayerModel {
             let result: CatalogTrack
             if let remoteTrack { result = remoteTrack }
             else { result = try await catalog.track(id: trackID) }
-            guard current(), let anchor = remoteAnchor else { return }
+            guard current(), remoteAnchor != nil else { return }
             remoteTrack = result
             artist = result.recording.artist
             let source = LyricsSource.choose(local: importedTrackID != nil, original: originalLyrics.available, consent: autoSearch)
             guard source == .yandex || source == .lrclib else { return }
-            guard abs(result.recording.durationMS - anchor.durationMS) <= 2000 else {
-                searchStatus = "Найдена другая версия песни. Загрузите свой текст."
-                return
-            }
             if source == .yandex {
                 do {
                     let lines = try await originalLyrics.lines(id: trackID)
@@ -491,6 +492,10 @@ final class PlayerModel {
         let paused = state.anchor.map { $0.isPaused ? "пауза" : "играет" } ?? "—"
         let source = ["iOS": "iOS", "other": "другое", "unknown": "не в списке", "missing": "нет"][state.statusSource] ?? "—"
         lastYnisonStateSummary += "\nАвтор статуса: \(source) · возраст: \(age) · \(position) · \(paused) · источник: \(chosenID == nil ? "не подтверждён" : (anyPlaybackDevice ? "любое устройство" : (state.activeID == nil ? "по статусу" : "активный")))"
+        let queueAge = state.queueAgeMS.map { String($0 / 1000) + " с" } ?? "—"
+        let reason = state.phoneRejectionReason(preferred: preferredPhone.nonEmpty,
+                                               nowMS: Int(Date().timeIntervalSince1970 * 1000))
+        lastYnisonStateSummary += "\nАвтор очереди: \(state.queueSource) · возраст: \(queueAge) · отказ iPhone: \(reason)"
         if let candidate = state.track, !candidate.title.isEmpty {
             lastYnisonStateSummary += "\nТрек в очереди: \(Self.bounded(candidate.title))"
         }
@@ -507,13 +512,13 @@ final class PlayerModel {
             }
             return
         }
-        let effectiveAnchor = anyPlaybackDevice ? accountPlaybackTracker.resolve(state) : state.anchor
+        let effectiveAnchor = accountPlaybackTracker.resolve(state)
         guard let nextTrack = state.track, let anchor = effectiveAnchor else {
             clearTrack(discardImport: false)
             remoteStatus = anyPlaybackDevice ? "Нет данных о воспроизведении" : "Включите песню на iPhone"
             return
         }
-        if anyPlaybackDevice && state.anchor?.isPaused == true && !anchor.isPaused {
+        if state.anchor?.isPaused == true && !anchor.isPaused {
             lastYnisonStateSummary += "\nВоспроизведение определено по изменению позиции"
         }
         if track?.id == nextTrack.id, activeSourceID == chosenID, let previous = remoteAnchor {

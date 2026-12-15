@@ -30,28 +30,68 @@ public struct Recording: Equatable, Sendable {
         return request
     }
 
-    public func lyrics(from data: Data) throws -> [TimedLine] {
-        struct Result: Decodable {
-            let trackName: String
-            let artistName: String
-            let albumName: String
-            let duration: Double
-            let instrumental: Bool
-            let syncedLyrics: String?
-        }
-        let result = try JSONDecoder().decode(Result.self, from: data)
-        func normalized(_ value: String) -> String {
-            value.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
-        }
+    public var searchRequest: URLRequest? {
+        guard let request, let endpoint = request.url,
+              var url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else { return nil }
+        url.path = "/api/search"
+        url.queryItems = [URLQueryItem(name: "track_name", value: title),
+                          URLQueryItem(name: "artist_name", value: artist)]
+        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let endpoint = url.url else { return nil }
+        var result = request
+        result.url = endpoint
+        return result
+    }
+
+    private struct Result: Decodable {
+        let trackName: String
+        let artistName: String
+        let albumName: String
+        let duration: Double
+        let instrumental: Bool
+        let syncedLyrics: String?
+    }
+
+    private func normalized(_ value: String) -> String {
+        value.precomposedStringWithCanonicalMapping
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
+    }
+
+    private func matchingLines(_ result: Result, requireAlbum: Bool, tolerance: Double) throws -> [TimedLine] {
         guard !result.instrumental, let text = result.syncedLyrics,
               normalized(result.trackName) == normalized(title),
               normalized(result.artistName) == normalized(artist),
-              normalized(result.albumName) == normalized(album),
-              abs(result.duration * 1000 - Double(durationMS)) <= 2000 else { return [] }
+              !requireAlbum || normalized(result.albumName) == normalized(album),
+              result.duration.isFinite,
+              abs(result.duration * 1000 - Double(durationMS)) <= tolerance else { return [] }
         let lines = try LRC.parse(text)
         guard lines.contains(where: { !$0.text.isEmpty }),
-              let last = lines.last, last.startMS <= durationMS + 2000 else { return [] }
+              let last = lines.last, Double(last.startMS) <= Double(durationMS) + tolerance else { return [] }
         return lines
+    }
+
+    public func lyrics(from data: Data) throws -> [TimedLine] {
+        let result = try JSONDecoder().decode(Result.self, from: data)
+        return try matchingLines(result, requireAlbum: true, tolerance: 2000)
+    }
+
+    public func searchLyrics(from data: Data) throws -> [TimedLine] {
+        let results = try JSONDecoder().decode([Result].self, from: data)
+        let candidates = results.prefix(100).compactMap { result -> (lines: [TimedLine], sameAlbum: Bool, delta: Double)? in
+            guard let lines = try? matchingLines(result, requireAlbum: false, tolerance: 3000),
+                  !lines.isEmpty else { return nil }
+            return (lines, normalized(result.albumName) == normalized(album),
+                    abs(result.duration * 1000 - Double(durationMS)))
+        }.sorted { a, b in
+            if a.sameAlbum != b.sameAlbum { return a.sameAlbum }
+            return a.delta < b.delta
+        }
+        guard let best = candidates.first else { return [] }
+        // Equally plausible, different timed texts require user selection.
+        guard !candidates.dropFirst().contains(where: {
+            $0.sameAlbum == best.sameAlbum && abs($0.delta - best.delta) < 500 && $0.lines != best.lines
+        }) else { return [] }
+        return best.lines
     }
 
     public static func trackID(from link: String) -> String? {
