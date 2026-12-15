@@ -40,7 +40,7 @@ final class ActivityCard {
             let heartbeat = lastUpdated.map { $0.duration(to: instant) >= .seconds(lab ? 4 : 20) } ?? true
             let shortened = lastExpiry.map { $0.timeIntervalSince(expiry) > 1 } ?? true
             guard lastActivityID != activity.id || lastState != state || heartbeat || shortened else { return false }
-        } else if !start {
+        } else if !start || state.playback == .disconnected {
             return false
         }
 

@@ -1,7 +1,7 @@
 import Foundation
 import CoreFoundation
 
-public enum YnisonFailure: Error, Equatable {
+public enum YnisonFailure: Error, Equatable, Sendable {
     case unauthorized, throttled(Int), invalidResponse, displaced, unavailable, idle
 }
 
@@ -44,8 +44,8 @@ public enum YnisonWire {
     public static func redirect(from data: Data) throws -> Redirect {
         let object = try checkedObject(data)
         guard let host = object["host"] as? String, validHost(host),
-              let ticket = object["redirectTicket"] as? String, !ticket.isEmpty, ticket.utf8.count <= 4096,
-              let session = integer(object["sessionId"]), session != 0 else {
+              let ticket = object.wire("redirectTicket", "redirect_ticket") as? String, !ticket.isEmpty, ticket.utf8.count <= 4096,
+              let session = integer(object.wire("sessionId", "session_id")), session != 0 else {
             throw YnisonFailure.invalidResponse
         }
         return Redirect(host: host.lowercased(), ticket: ticket, session: String(session))
@@ -113,37 +113,39 @@ public enum YnisonWire {
 
     public static func state(from data: Data, observedAt: ContinuousClock.Instant) throws -> State {
         let object = try checkedObject(data)
-        guard object.keys.contains("devices") || object.keys.contains("playerState")
-                || object.keys.contains("activeDeviceIdOptional") else { throw YnisonFailure.invalidResponse }
+        guard object.keys.contains("devices") || object.wire("playerState", "player_state") != nil
+                || object.wire("activeDeviceIdOptional", "active_device_id_optional") != nil else { throw YnisonFailure.invalidResponse }
         let deviceRows = object["devices"] as? [[String: Any]] ?? []
         var uniqueIDs = Set<String>()
         let devices: [Device] = deviceRows.compactMap { row in
-            guard let info = row["info"] as? [String: Any], let id = info["deviceId"] as? String,
+            guard let info = row["info"] as? [String: Any], let id = info.wire("deviceId", "device_id") as? String,
                   !id.isEmpty, uniqueIDs.insert(id).inserted else { return nil }
             let isIOS = info["type"] as? String == "IOS" || integer(info["type"]) == 3
-            return Device(id: id, title: info["title"] as? String ?? "", isIOS: isIOS, isOnline: row["isOffline"] as? Bool != true)
+            return Device(id: id, title: info["title"] as? String ?? "", isIOS: isIOS, isOnline: row.wire("isOffline", "is_offline") as? Bool != true)
         }
-        let activeID = object["activeDeviceIdOptional"] as? String
-        let player = object["playerState"] as? [String: Any]
-        let queue = player?["playerQueue"] as? [String: Any]
-        let list = queue?["playableList"] as? [[String: Any]] ?? []
+        let activeID = object.wire("activeDeviceIdOptional", "active_device_id_optional") as? String
+        let player = object.wire("playerState", "player_state") as? [String: Any]
+        let queue = player?.wire("playerQueue", "player_queue") as? [String: Any]
+        let list = queue?.wire("playableList", "playable_list") as? [[String: Any]] ?? []
         // A missing proto3 scalar index defaults to the first item of a nonempty queue
-        let index = integer(queue?["currentPlayableIndex"]) ?? (queue?["currentPlayableIndex"] == nil ? 0 : -1)
+        let reportedIndex = queue?.wire("currentPlayableIndex", "current_playable_index")
+        let index = integer(reportedIndex) ?? (reportedIndex == nil ? 0 : -1)
         let track = list.indices.contains(index) ? parseTrack(list[index]) : nil
-        let anchor = player.flatMap { parseAnchor($0, frameMS: integer(object["timestampMs"]), observedAt: observedAt) }
+        let anchor = player.flatMap { parseAnchor($0, frameMS: integer(object.wire("timestampMs", "timestamp_ms")), observedAt: observedAt) }
         return State(devices: devices, activeID: activeID, track: track, anchor: anchor)
     }
 
     private static func parseTrack(_ item: [String: Any]) -> Track? {
-        guard item["playableType"] as? String == "TRACK" || integer(item["playableType"]) == 1,
-              let id = item["playableId"] as? String, !id.isEmpty else { return nil }
+        let type = item.wire("playableType", "playable_type")
+        guard type as? String == "TRACK" || integer(type) == 1,
+              let id = item.wire("playableId", "playable_id") as? String, !id.isEmpty else { return nil }
         return Track(id: id, title: item["title"] as? String ?? "")
     }
 
     private static func parseAnchor(_ player: [String: Any], frameMS: Int?, observedAt: ContinuousClock.Instant) -> PlaybackAnchor? {
         guard let status = player["status"] as? [String: Any],
-              let duration = integer(status["durationMs"]), (1...86_400_000).contains(duration) else { return nil }
-        guard let progress = integer(status["progressMs"]), (0...duration).contains(progress) else { return nil }
+              let duration = integer(status.wire("durationMs", "duration_ms")), (1...86_400_000).contains(duration) else { return nil }
+        guard let progress = integer(status.wire("progressMs", "progress_ms")), (0...duration).contains(progress) else { return nil }
         let isPaused: Bool
         if let value = status["paused"] {
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
@@ -152,7 +154,7 @@ public enum YnisonWire {
             isPaused = false
         }
         let speed: Double
-        if let value = status["playbackSpeed"] {
+        if let value = status.wire("playbackSpeed", "playback_speed") {
             guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
                   (0.25...4).contains(number.doubleValue) else { return nil }
             speed = number.doubleValue
@@ -160,7 +162,7 @@ public enum YnisonWire {
             speed = 1
         }
         let version = status["version"] as? [String: Any]
-        let updateMS = integer(version?["timestampMs"])
+        let updateMS = integer(version?.wire("timestampMs", "timestamp_ms"))
         // Use server time for initial correction and a monotonic clock after receipt
         var position = progress
         if !isPaused, let frameMS, let updateMS, updateMS > 0, frameMS >= updateMS {
@@ -176,11 +178,11 @@ public enum YnisonWire {
             throw YnisonFailure.invalidResponse
         }
         if let error = object["error"] as? [String: Any] {
-            let http = integer(error["http_code"])
-            let grpc = integer(error["grpc_code"])
+            let http = integer(error.wire("http_code", "httpCode"))
+            let grpc = integer(error.wire("grpc_code", "grpcCode"))
             if http == 401 || http == 403 || grpc == 7 || grpc == 16 { throw YnisonFailure.unauthorized }
             if http == 429 || grpc == 8 { throw YnisonFailure.throttled(60) }
-            let details = (error["details"] ?? error["extra_headers"]) as? [String: Any]
+            let details = (error["details"] ?? error.wire("extra_headers", "extraHeaders")) as? [String: Any]
             if details?["ynison-error-code"] as? String == "400090001" { throw YnisonFailure.displaced }
             throw YnisonFailure.unavailable
         }
@@ -195,5 +197,11 @@ public enum YnisonWire {
         if let string = value as? String { return Int(string) }
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         return value as? Int
+    }
+}
+
+private extension Dictionary where Key == String, Value == Any {
+    func wire(_ key: String, _ alias: String) -> Any? {
+        self[key] ?? self[alias]
     }
 }

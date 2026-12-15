@@ -1,4 +1,5 @@
 import ActivityKit
+import PlaybackCore
 import SwiftUI
 
 struct DiagnosticsScreen: View {
@@ -13,7 +14,12 @@ struct DiagnosticsScreen: View {
                 LabeledContent("Источник", value: model.mode.label)
                 LabeledContent("Ynison", value: model.usesTimer ? "Выключен" : model.remoteStatus)
                 LabeledContent("Токен", value: model.hasToken ? "Сохранён" : "Отсутствует")
-                LabeledContent("Устройства iOS", value: String(model.devices.count))
+                LabeledContent("Устройства iOS", value: "Онлайн: \(model.devices.count) из \(model.knownIOSCount)")
+                LabeledContent("Кадры Ynison", value: String(model.syncMetrics.receivedFrames))
+                if let diagnostic = model.lastYnisonDiagnostic {
+                    LabeledContent("Этап", value: diagnostic.stage.title)
+                    LabeledContent("Ошибка", value: diagnostic.reason.title)
+                }
                 if model.mode == .ynison, let anchor = model.remoteAnchor {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         let age = anchor.observedAt.duration(to: model.clock.now)
@@ -48,5 +54,29 @@ struct DiagnosticsScreen: View {
         }
         .navigationTitle("Диагностика")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private extension YnisonDiagnostic.Stage {
+    var title: String {
+        switch self {
+        case .redirect: return "Поиск сервера Ynison"
+        case .registration: return "Регистрация на сервере"
+        case .state: return "Чтение состояния плеера"
+        }
+    }
+}
+
+private extension YnisonDiagnostic.Reason {
+    var title: String {
+        switch self {
+        case .http(let code): return "HTTP \(code)"
+        case .network(let code): return "Ошибка сети \(code)"
+        case .closed(let code): return "WebSocket закрыт (\(code))"
+        case .timeout: return "Сервер не ответил вовремя"
+        case .invalidFrame: return "Неизвестный формат ответа"
+        case .server: return "Сервер отклонил запрос"
+        case .unknown: return "Не удалось завершить запрос"
+        }
     }
 }

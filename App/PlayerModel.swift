@@ -99,6 +99,8 @@ final class PlayerModel {
     private(set) var connectionID = UUID()
     private(set) var remoteStatus = "Подключите Яндекс Музыку"
     private(set) var devices: [YnisonWire.Device] = []
+    private(set) var knownIOSCount = 0
+    private(set) var lastYnisonDiagnostic: YnisonDiagnostic?
     private(set) var preferredPhone = ""
     private(set) var track: YnisonWire.Track?
     private(set) var artist = ""
@@ -302,13 +304,16 @@ final class PlayerModel {
                     self.motionProbe.expireIfNeeded()
                     guard self.remoteObservationAllowed else { throw CancellationError() }
                     backoff.reset()
+                    self.lastYnisonDiagnostic = nil
                     self.syncMetrics.recordFrame()
                     self.apply(frame)
                 }
             } catch {
                 guard !(error is CancellationError), !Task.isCancelled,
                       connectionID == currentID, remoteObservationAllowed else { return }
-                let failure = error as? YnisonFailure ?? .unavailable
+                let diagnostic = error as? YnisonDiagnostic
+                lastYnisonDiagnostic = diagnostic
+                let failure = diagnostic?.failure ?? (error as? YnisonFailure) ?? .unavailable
                 syncMetrics.recordFailure(failure)
                 switch failure {
                 case .unauthorized, .displaced, .invalidResponse:
@@ -317,7 +322,7 @@ final class PlayerModel {
                     switch failure {
                     case .unauthorized: remoteStatus = "Нет доступа. Проверьте подключение в настройках"
                     case .displaced: remoteStatus = "Соединение прервано. Подключитесь снова"
-                    default: remoteStatus = "Не удалось получить песню. Проверьте обновления приложения"
+                    default: remoteStatus = "Не удалось прочитать ответ Яндекс Музыки"
                     }
                     return
                 case .throttled(let seconds):
@@ -464,11 +469,19 @@ final class PlayerModel {
     }
 
     private func apply(_ state: YnisonWire.State) {
-        devices = state.devices.filter { $0.isIOS && $0.isOnline }
+        let phones = state.devices.filter(\.isIOS)
+        knownIOSCount = phones.count
+        devices = phones.filter(\.isOnline)
         let chosenID = state.phoneID(preferred: preferredPhone.nonEmpty)
         guard let chosenID else {
             clearTrack(discardImport: false)
-            remoteStatus = devices.count > 1 ? "Выберите iPhone в настройках" : "Выбранный iPhone недоступен"
+            if devices.isEmpty {
+                remoteStatus = "Включите песню в Яндекс Музыке на iPhone"
+            } else if preferredPhone.isEmpty {
+                remoteStatus = "Выберите iPhone в настройках"
+            } else {
+                remoteStatus = "Выбранный iPhone недоступен"
+            }
             return
         }
         guard chosenID == state.activeID else {
@@ -539,6 +552,8 @@ final class PlayerModel {
         connectionID = UUID()
         preferredPhone = ""
         devices = []
+        knownIOSCount = 0
+        lastYnisonDiagnostic = nil
         terminal = false
         waitingForUnlock = false
         syncMetrics = SyncRecoveryMetrics()

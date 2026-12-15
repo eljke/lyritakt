@@ -67,6 +67,19 @@ final class PlayerUITests: XCTestCase {
         add(attachment)
     }
 
+    func testActivityWaitsForPlayback() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--activity-inspector"]
+        app.launch()
+        let playback = app.staticTexts["lab.activity.playback"]
+        XCTAssertTrue(playback.waitForExistence(timeout: 10))
+        XCTAssertEqual(playback.label, "none")
+        app.buttons["lab.activity.toggle"].tap()
+        let appeared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", "none"), object: playback)
+        appeared.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [appeared], timeout: 3), .completed)
+    }
+
     func testLabPublishesRealActivityContent() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-long-cues"]
