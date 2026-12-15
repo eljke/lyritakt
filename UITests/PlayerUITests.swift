@@ -109,11 +109,12 @@ final class PlayerUITests: XCTestCase {
         app.launch()
         app.buttons["Настройки"].tap()
         app.buttons["Диагностика"].tap()
-        let link = app.buttons["Видео с текстом"]
+        let link = app.buttons["Текст и AirPlay"]
         if !link.isHittable { app.swipeUp() }
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap()
-        let start = app.buttons["Собрать видео"]
+        let start = app.buttons["Показать текст на экране"]
+        XCTAssertFalse(app.buttons["Собрать видео"].exists)
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         XCTAssertTrue(start.isEnabled)
         XCTAssertFalse(app.switches["video.parked"].exists)

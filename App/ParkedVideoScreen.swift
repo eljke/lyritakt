@@ -17,7 +17,7 @@ struct ParkedVideoScreen: View {
                             .aspectRatio(16.0 / 9.0, contentMode: .fit)
                             .background(.black)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
-                        Text("Видео готово")
+                        Text("Текст готов к показу")
                             .font(.caption)
                             .accessibilityIdentifier("video.ready")
                         Text(session.cue)
@@ -34,7 +34,7 @@ struct ParkedVideoScreen: View {
                                     get: { Double(model.position(at: model.clock.now)) },
                                     set: { model.setDemo(position: Int($0), paused: model.demoAnchor.isPaused) }
                                 ), in: 0...Double(model.demoAnchor.durationMS))
-                                .accessibilityLabel("Позиция видео")
+                                .accessibilityLabel("Позиция в песне")
                             }
                         }
                         HStack {
@@ -42,7 +42,7 @@ struct ParkedVideoScreen: View {
                             Spacer()
                             ProbeRoutePicker()
                                 .frame(width: 48, height: 48)
-                                .accessibilityLabel("Выбрать видеовыход AirPlay")
+                                .accessibilityLabel("Выбрать экран AirPlay")
                         }
                     } else if !model.lines.isEmpty {
                         ProgressView()
@@ -55,17 +55,17 @@ struct ParkedVideoScreen: View {
                 } else {
                     Text("Для пассажиров").font(.title2.bold())
                     Text("Сначала текст появится на iPhone. Для показа на другом экране выберите его в AirPlay. Доступность экрана определяет система.")
-                    Button("Собрать видео") { session.begin(model) }
+                    Button("Показать текст на экране") { session.begin(model) }
                         .buttonStyle(.borderedProminent)
                     if !session.status.isEmpty { Text(session.status).foregroundStyle(.secondary) }
-                    Text("Видео без звука, до 15 минут и 600 меток. В демо таймер запускается вручную. В режиме Яндекс Музыки нужен актуальный источник Ynison с текстом.")
+                    Text("В демо запустите таймер вручную. Для автоматической смены строк подключите Яндекс Музыку и дождитесь текста песни.")
                         .font(.footnote)
                 }
             }
             .padding()
             .frame(maxWidth: 680, alignment: .leading)
         }
-        .navigationTitle("Видео с текстом")
+        .navigationTitle("Текст и AirPlay")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: source) {
             if let source { await session.follow(model, source: source) }

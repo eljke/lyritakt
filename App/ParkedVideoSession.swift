@@ -62,10 +62,10 @@ final class ParkedVideoSession {
         session = id
         clearMovie()
         guard let timeline = VideoTimeline(lines: model.lines, durationMS: source.duration, offsetMS: source.offset) else {
-            status = "Ждём трек с текстом до 15 минут и 600 меток. Предыдущий ролик закрыт."
+            status = model.lines.isEmpty ? "Ждём песню с синхронным текстом." : "Эту песню нельзя показать на другом экране. Выберите другую запись."
             return
         }
-        status = "Готовим кадры по меткам LRC…"
+        status = "Готовим текст…"
         do {
             let url = try await ProbeMovie.make(timeline: timeline, palette: source.palette)
             guard !Task.isCancelled, session == id, Source(model) == source, model.clock.now < deadline else {
@@ -106,11 +106,11 @@ final class ParkedVideoSession {
                     video.replaceCurrentItem(with: AVPlayerItem(url: url))
                 }
                 if video.status == .failed || video.currentItem?.status == .failed {
-                    stop("Не удалось воспроизвести видео. Проверьте маршрут и повторите показ.")
+                    stop("Не удалось показать текст. Проверьте подключение экрана.")
                     return
                 }
                 if external && !video.isExternalPlaybackActive {
-                    stop("Внешний маршрут отключён")
+                    stop("Экран отключён")
                     return
                 }
                 external = video.isExternalPlaybackActive
@@ -122,14 +122,14 @@ final class ParkedVideoSession {
                     let time = CMTime(value: Int64(target.positionMS), timescale: 1000)
                     let completed = await video.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
                     guard !Task.isCancelled, session == id, Source(model) == source else { return }
-                    guard completed else { stop("Не удалось выставить позицию видео"); return }
+                    guard completed else { stop("Не удалось синхронизировать текст"); return }
                     lastCorrection = model.clock.now
                     video.rate = target.rate
                     previousRate = target.rate
                 }
                 cue = target.window.current.flatMap { $0.isEmpty ? nil : $0 } ?? "♪"
                 if player == nil { player = video }
-                status = external ? "Внешний маршрут активен. Проверьте экран автомобиля." : "Показ на iPhone. Если в AirPlay нет видеоприёмника, автомобильный экран недоступен."
+                status = external ? "AirPlay подключён. Проверьте выбранный экран." : "Текст на iPhone. Для другого экрана выберите совместимое устройство в AirPlay."
                 try await Task.sleep(for: .milliseconds(150))
             }
         } catch {

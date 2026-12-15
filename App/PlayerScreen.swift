@@ -61,7 +61,7 @@ struct PlayerScreen: View {
                         NavigationLink {
                             ParkedVideoScreen(model: model)
                         } label: {
-                            Label("Видео на стоянке", systemImage: "airplayvideo")
+                            Label("Текст и AirPlay", systemImage: "airplayvideo")
                         }
                         if model.track != nil {
                             Text(model.lyricsLabel).font(.footnote.weight(.medium))
