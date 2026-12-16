@@ -46,7 +46,7 @@ struct DiagnosticsScreen: View {
                     text: model.ynisonLog.export(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?", os: UIDevice.current.systemVersion),
                     version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
                     profile: model.useMobileYnisonProfile ? "mobile" : "web",
-                    date: Date())) {
+                    date: Date()), preview: SharePreview("Журнал Ynison", image: Image(systemName: "doc.text"))) {
                     Label("Поделиться журналом (.txt)", systemImage: "square.and.arrow.up")
                 }
                 Button("Отметить начало теста") { model.markYnisonLog() }
