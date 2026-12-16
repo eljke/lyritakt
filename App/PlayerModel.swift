@@ -115,6 +115,16 @@ final class PlayerModel {
             if mode == .ynison && hasToken { reconnect() }
         }
     }
+    var useMobileYnisonProfile = UserDefaults.standard.bool(forKey: "ynison.experimentalMobileProfile") {
+        didSet {
+            guard oldValue != useMobileYnisonProfile else { return }
+            UserDefaults.standard.set(useMobileYnisonProfile, forKey: "ynison.experimentalMobileProfile")
+            if mode == .ynison && hasToken { reconnect() }
+        }
+    }
+    private(set) var ynisonLog = YnisonJournal()
+    func clearYnisonLog() { ynisonLog = YnisonJournal() }
+    func markYnisonLog() { ynisonLog.event("manual test marker") }
     private(set) var track: YnisonWire.Track?
     private(set) var artist = ""
     private(set) var remoteAnchor: PlaybackAnchor?
@@ -125,15 +135,15 @@ final class PlayerModel {
 
     let clock = ContinuousClock()
     private let service = YnisonService()
-    private let registrationID: String = {
-        let key = "ynison.observerID.mobile.v1"
+    private static func observerID(mobile: Bool) -> String {
+        let key = mobile ? "ynison.observerID.mobile.v1" : "ynison.observerID.web.v1"
         if let saved = UserDefaults.standard.string(forKey: key), UUID(uuidString: saved) != nil {
             return saved
         }
         let id = UUID().uuidString.lowercased()
         UserDefaults.standard.set(id, forKey: key)
         return id
-    }()
+    }
     private let demoLines = (try? LRC.parse(PlayerModel.demoLyrics)) ?? []
     private let library = LyricsLibrary(directory: URL.applicationSupportDirectory.appendingPathComponent("LocalLyrics"))
     private var importedText = ""
@@ -254,6 +264,7 @@ final class PlayerModel {
     func logout() throws {
         try TokenVault.remove()
         hasToken = false
+        clearYnisonLog()
         autoSearch = false
         anyPlaybackDevice = false
         resetRemote()
@@ -261,6 +272,7 @@ final class PlayerModel {
 
     func choosePhone(_ id: String) {
         preferredPhone = id
+        ynisonLog.event("preferred phone changed; automatic=\(id.isEmpty)")
         clearTrack()
         connectionID = UUID()
     }
@@ -320,13 +332,20 @@ final class PlayerModel {
                 motionProbe.expireIfNeeded()
                 guard remoteObservationAllowed else { return }
                 syncMetrics.recordAttempt()
-                try await service.observe(token: token, deviceID: registrationID) { [weak self] frame in
+                let profile: YnisonWire.ObserverProfile = useMobileYnisonProfile ? .mobile : .web
+                let connectedAt = clock.now
+                ynisonLog.event("connect profile=\(useMobileYnisonProfile ? "mobile" : "web") anyDevice=\(anyPlaybackDevice)")
+                try await service.observe(token: token, deviceID: Self.observerID(mobile: useMobileYnisonProfile),
+                                          profile: profile, onTrace: { [weak self] message in
+                    guard let self, self.connectionID == currentID else { return }
+                    self.ynisonLog.event(message)
+                }) { [weak self] frame in
                     guard let self, self.connectionID == currentID, !Task.isCancelled else {
                         throw CancellationError()
                     }
                     self.motionProbe.expireIfNeeded()
                     guard self.remoteObservationAllowed else { throw CancellationError() }
-                    backoff.reset()
+                    if connectedAt.duration(to: self.clock.now) >= .seconds(60) || frame.isStatusAuthoritative { backoff.reset() }
                     self.lastYnisonDiagnostic = nil
                     self.syncMetrics.recordFrame()
                     self.apply(frame)
@@ -338,6 +357,7 @@ final class PlayerModel {
                 lastYnisonDiagnostic = diagnostic
                 let failure = diagnostic?.failure ?? (error as? YnisonFailure) ?? .unavailable
                 syncMetrics.recordFailure(failure)
+                ynisonLog.event("failure stage=\(String(describing: diagnostic?.stage)) reason=\(String(describing: diagnostic?.reason)) action=\(failure)")
                 switch failure {
                 case .unauthorized, .displaced, .invalidResponse:
                     clearTrack(discardImport: failure == .unauthorized)
@@ -349,10 +369,10 @@ final class PlayerModel {
                     }
                     return
                 case .throttled(let seconds):
-                    clearTrack(discardImport: false)
+                    clearTrack(discardImport: false, resetTracker: false)
                     networkNotBefore = clock.now.advanced(by: .seconds(seconds))
                 case .idle, .unavailable:
-                    clearTrack(discardImport: false)
+                    clearTrack(discardImport: false, resetTracker: false)
                     remoteStatus = "Восстанавливаем соединение…"
                     let delay = backoff.nextDelay(jitter: Double.random(in: 0...1))
                     do { try await Task.sleep(for: delay) }
@@ -488,7 +508,7 @@ final class PlayerModel {
     }
 
     private func apply(_ state: YnisonWire.State) {
-        lastYnisonStateSummary = "Профиль: mobile · Устройства: \(state.devices.count) · активное: \(state.activeID == nil ? "нет" : (state.activeDeviceKnown ? "есть" : "не в списке")) · очередь: \(state.queueItemCount) · трек: \(state.track == nil ? "нет" : "есть") · позиция: \(state.anchor == nil ? "нет" : "есть")"
+        lastYnisonStateSummary = "Профиль: \(useMobileYnisonProfile ? "mobile" : "web") · Устройства: \(state.devices.count) · активное: \(state.activeID == nil ? "нет" : (state.activeDeviceKnown ? "есть" : "не в списке")) · очередь: \(state.queueItemCount) · трек: \(state.track == nil ? "нет" : "есть") · позиция: \(state.anchor == nil ? "нет" : "есть")"
         let phones = state.devices.filter { $0.isIOS && $0.canBePlayer != false }
         knownIOSCount = phones.count
         devices = phones.filter(\.isOnline)
@@ -498,7 +518,7 @@ final class PlayerModel {
         let age = state.statusAgeMS.map { String($0 / 1000) + " с" } ?? "—"
         let position = state.anchor.map { String($0.positionMS / 1000) + "/" + String($0.durationMS / 1000) + " с" } ?? "—"
         let paused = state.anchor.map { $0.isPaused ? "пауза" : "играет" } ?? "—"
-        let source = ["iOS": "iOS", "other": "другое", "unknown": "не в списке", "missing": "нет"][state.statusSource] ?? "—"
+        let source = ["iOS": "iOS", "other": "другое", "unknown": "не в списке", "missing": "нет", "server-disconnect": "сервер отключил активное устройство"][state.statusSource] ?? "—"
         lastYnisonStateSummary += "\nАвтор статуса: \(source) · возраст: \(age) · \(position) · \(paused) · источник: \(chosenID == nil ? "не подтверждён" : (anyPlaybackDevice ? "любое устройство" : (state.activeID == nil ? "по статусу" : "активный")))"
         let queueAge = state.queueAgeMS.map { String($0 / 1000) + " с" } ?? "—"
         let reason = state.phoneRejectionReason(preferred: preferredPhone.nonEmpty,
@@ -507,8 +527,12 @@ final class PlayerModel {
         if let candidate = state.track, !candidate.title.isEmpty {
             lastYnisonStateSummary += "\nТрек в очереди: \(Self.bounded(candidate.title))"
         }
+        let effectiveAnchor = accountPlaybackTracker.resolve(state)
+        let confidence = accountPlaybackTracker.confidence
+        ynisonLog.record(state, chosenID: chosenID, effective: effectiveAnchor, confidence: confidence)
+        lastYnisonStateSummary += "\nСтатус: \(confidence.rawValue) · версия есть: \(state.statusVersion != nil ? "да" : "нет") · метка статуса есть: \(state.statusTimestampMS.map { $0 > 0 } == true ? "да" : "нет")"
         guard let chosenID else {
-            clearTrack(discardImport: false)
+            clearTrack(discardImport: false, resetTracker: false)
             if anyPlaybackDevice {
                 remoteStatus = "Нет данных о воспроизведении"
             } else if state.activeID != nil {
@@ -520,14 +544,13 @@ final class PlayerModel {
             }
             return
         }
-        let effectiveAnchor = accountPlaybackTracker.resolve(state)
         guard let nextTrack = state.track, let anchor = effectiveAnchor else {
-            clearTrack(discardImport: false)
+            clearTrack(discardImport: false, resetTracker: false)
             remoteStatus = anyPlaybackDevice ? "Нет данных о воспроизведении" : "Включите песню на iPhone"
             return
         }
         if state.anchor?.isPaused == true && !anchor.isPaused {
-            lastYnisonStateSummary += "\nВоспроизведение определено по изменению позиции"
+            lastYnisonStateSummary += "\nВоспроизведение оценено по событиям позиции"
         }
         if track?.id == nextTrack.id, activeSourceID == chosenID, let previous = remoteAnchor {
             guard anchor.observedAt >= previous.observedAt else { return }
@@ -554,7 +577,11 @@ final class PlayerModel {
         track = nextTrack
         remoteAnchor = anchor
         motionProbe.recordRemoteFrame()
-        if anyPlaybackDevice {
+        if confidence == .unknown {
+            remoteStatus = "Состояние воспроизведения не подтверждено"
+        } else if confidence == .inferred {
+            remoteStatus = anchor.isPaused ? "Пауза · оценка по событиям" : "Играет · оценка по событиям"
+        } else if anyPlaybackDevice {
             remoteStatus = anchor.isPaused ? "Пауза · по данным Яндекс Музыки" : "Играет · любое устройство"
         } else if state.activeID == nil {
             remoteStatus = anchor.isPaused ? "Пауза · по данным Яндекс Музыки" : "Играет · по данным Яндекс Музыки"
@@ -563,11 +590,11 @@ final class PlayerModel {
         }
     }
 
-    private func clearTrack(discardImport: Bool = true) {
+    private func clearTrack(discardImport: Bool = true, resetTracker: Bool = true) {
         if track != nil || activeSourceID != nil { recordingRevision = UUID() }
         track = nil
         remoteAnchor = nil
-        accountPlaybackTracker.reset()
+        if resetTracker { accountPlaybackTracker.reset() }
         clearOnlineData()
         activeSourceID = nil
         if discardImport { discardLyrics() }

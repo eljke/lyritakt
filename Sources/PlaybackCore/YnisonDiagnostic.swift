@@ -1,3 +1,10 @@
+public struct YnisonServerRejection: Error, Equatable, Sendable {
+    public let http: Int?
+    public let grpc: Int?
+    public let code: Int?
+    public let failure: YnisonFailure
+}
+
 public struct YnisonDiagnostic: Error, Equatable, Sendable {
     public enum Stage: Equatable, Sendable { case redirect, registration, state }
     public enum Reason: Equatable, Sendable {
@@ -7,6 +14,7 @@ public struct YnisonDiagnostic: Error, Equatable, Sendable {
         case timeout
         case invalidFrame
         case server
+        case serverCodes(http: Int?, grpc: Int?, code: Int?)
         case unknown
     }
 

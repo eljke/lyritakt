@@ -31,6 +31,16 @@ struct DiagnosticsScreen: View {
                     }
                 }
             }
+            Section("Журнал Ynison") {
+                LabeledContent("Записей", value: String(model.ynisonLog.count))
+                ShareLink(item: model.ynisonLog.export(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?", os: UIDevice.current.systemVersion)) {
+                    Label("Поделиться журналом", systemImage: "square.and.arrow.up")
+                }
+                Button("Отметить начало теста") { model.markYnisonLog() }
+                Button("Очистить журнал", role: .destructive) { model.clearYnisonLog() }
+                Text("Последние 1200 событий в памяти приложения. Без токенов, названий песен, билетов и настоящих ID. Отправляется только по вашему действию.")
+                    .font(.footnote)
+            }
             Section("Текст") {
                 LabeledContent("Строки с метками", value: String(model.lines.count))
                 LabeledContent("Автопоиск LRCLIB", value: model.autoSearch ? "Включён" : "Выключен")
@@ -80,6 +90,8 @@ private extension YnisonDiagnostic.Reason {
         case .timeout: return "Сервер не ответил вовремя"
         case .invalidFrame: return "Неизвестный формат ответа"
         case .server: return "Сервер отклонил запрос"
+        case .serverCodes(let http, let grpc, let code):
+            return "HTTP \(http.map(String.init) ?? "—") · gRPC \(grpc.map(String.init) ?? "—") · Ynison \(code.map(String.init) ?? "—")"
         case .unknown: return "Не удалось завершить запрос"
         }
     }

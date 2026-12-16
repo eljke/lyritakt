@@ -10,7 +10,7 @@ public enum YnisonWire {
     public static let redirectPath = "/redirector.YnisonRedirectService/GetRedirectToYnison"
     public static let statePath = "/ynison_state.YnisonStateService/PutYnisonState"
 
-    // The mobile-compatible profile is required for richer account state.
+    // WEB is the reference profile; mobile is a compatibility experiment.
     // Both profiles still register a remote-only, inactive companion.
     public enum ObserverProfile: Sendable {
         case mobile, web
@@ -50,9 +50,20 @@ public enum YnisonWire {
         public let hasStatus: Bool
         public let statusDeviceID: String?
         public let statusTimestampMS: Int?
+        public let statusVersion: Int?
+        public let rawProgressMS: Int?
         public let frameTimestampMS: Int?
         public let queueDeviceID: String?
         public let queueTimestampMS: Int?
+
+        public var isServerDisconnect: Bool {
+            statusDeviceID == "server-paused-on-active-device-disconnecting"
+        }
+
+        public var isStatusAuthoritative: Bool {
+            guard let activeID, let statusDeviceID else { return false }
+            return activeID == statusDeviceID && !isServerDisconnect
+        }
 
         public var queueSource: String {
             guard let queueDeviceID else { return "нет" }
@@ -67,6 +78,7 @@ public enum YnisonWire {
         }
 
         public var statusSource: String {
+            if isServerDisconnect { return "server-disconnect" }
             guard let statusDeviceID else { return "missing" }
             guard let device = devices.first(where: { $0.id == statusDeviceID }) else { return "unknown" }
             return device.isIOS ? "iOS" : "other"
@@ -90,7 +102,7 @@ public enum YnisonWire {
                       devices.contains(where: { $0.id == activeID && $0.isIOS && $0.canBePlayer != false }) else { return nil }
                 return activeID
             }
-            guard track != nil, let anchor, let age = statusAgeMS,
+            guard !isServerDisconnect, track != nil, let anchor, let age = statusAgeMS,
                   let frame = frameTimestampMS, nowMS > 0, frame > 0,
                   abs(Double(nowMS) - Double(frame)) <= 120_000 else { return nil }
             let queueCandidate = queueAgeMS.map { $0 <= max(90_000, anchor.durationMS) } == true ? queueDeviceID : nil
@@ -152,60 +164,150 @@ public enum YnisonWire {
         }
     }
 
-    // Used after source selection. Paused snapshots are
-    // extrapolated only after observed progress consistent with playback.
+    // Each present protobuf block replaces the previous block; missing blocks are retained.
+    public struct StateAccumulator {
+        private var snapshot: [String: Any] = [:]
+        private var player: [String: Any] = [:]
+        public private(set) var frameKind = ""
+
+        public init() {}
+
+        public mutating func ingest(_ data: Data, observerID: String,
+                                    observedAt: ContinuousClock.Instant, receivedAtMS: Int? = nil) throws -> State? {
+            let frame = try YnisonWire.checkedObject(data)
+            let incoming = frame.wire("playerState", "player_state") as? [String: Any]
+            let active = frame.wire("activeDeviceIdOptional", "active_device_id_optional")
+            let queue = incoming?.wire("playerQueue", "player_queue") as? [String: Any]
+            let status = incoming?["status"] as? [String: Any]
+            frameKind = "bytes=\(data.count) devices=\(frame["devices"] != nil) active=\(active != nil) queue=\(queue != nil) status=\(status != nil) pausedField=\(status?["paused"] != nil) ack=\(frame["rid"] != nil)"
+            guard incoming != nil || frame["devices"] != nil || active != nil else {
+                if frame["rid"] != nil { return nil }
+                throw YnisonFailure.invalidResponse
+            }
+            if let devices = frame["devices"] { snapshot["devices"] = devices }
+            if let active, active as? String != observerID { snapshot["activeDeviceIdOptional"] = active }
+            func author(_ block: [String: Any]) -> String? {
+                (block["version"] as? [String: Any])?.wire("deviceId", "device_id") as? String
+            }
+            if let queue, author(queue) != observerID {
+                func trackID(_ block: [String: Any]?) -> String? {
+                    let list = block?.wire("playableList", "playable_list") as? [[String: Any]] ?? []
+                    let index = YnisonWire.integer(block?.wire("currentPlayableIndex", "current_playable_index")) ?? 0
+                    return list.indices.contains(index) ? list[index].wire("playableId", "playable_id") as? String : nil
+                }
+                if trackID(player["playerQueue"] as? [String: Any]) != trackID(queue) {
+                    player.removeValue(forKey: "status")
+                }
+                player["playerQueue"] = queue
+            }
+            if let status, author(status) != observerID {
+                if author(status) == "server-paused-on-active-device-disconnecting", active == nil {
+                    snapshot["activeDeviceIdOptional"] = ""
+                }
+                player["status"] = status
+            }
+            snapshot["playerState"] = player
+            snapshot["timestampMs"] = frame.wire("timestampMs", "timestamp_ms") ?? receivedAtMS
+            let merged = try JSONSerialization.data(withJSONObject: snapshot)
+            return try YnisonWire.state(from: merged, observedAt: observedAt, receivedAtMS: receivedAtMS)
+        }
+    }
+
+    public enum PlaybackConfidence: String, Sendable {
+        case reported, inferred, unknown
+    }
+
     public struct AccountPlaybackTracker {
         private var previous: State?
-        private var inferred: PlaybackAnchor?
+        private var effective: PlaybackAnchor?
+        public private(set) var confidence: PlaybackConfidence = .unknown
 
         public init() {}
 
         public mutating func reset() {
             previous = nil
-            inferred = nil
+            effective = nil
+            confidence = .unknown
         }
 
         public mutating func resolve(_ state: State) -> PlaybackAnchor? {
-            guard let track = state.track, let anchor = state.anchor, anchor.isValid else {
-                reset()
-                return nil
+            guard let track = state.track, let anchor = state.anchor, anchor.isValid else { return nil }
+            let prior = previous
+            let old = effective
+            if let prior, prior.track?.id == track.id, prior.statusDeviceID == state.statusDeviceID,
+               let before = prior.statusTimestampMS, let after = state.statusTimestampMS,
+               before > 0, after > 0, after < before {
+                return old
             }
             defer { previous = state }
-            guard anchor.isPaused else {
-                inferred = nil
+            func atPosition(_ position: Int, paused: Bool) -> PlaybackAnchor {
+                PlaybackAnchor(positionMS: min(anchor.durationMS, max(0, position)),
+                               durationMS: anchor.durationMS, isPaused: paused,
+                               speed: anchor.speed, observedAt: anchor.observedAt)
+            }
+            let sameSource = prior?.statusDeviceID == state.statusDeviceID &&
+                prior?.activeID == state.activeID && prior?.queueDeviceID == state.queueDeviceID
+            let sameTrack = sameSource && prior?.track?.id == track.id && old?.durationMS == anchor.durationMS
+            let sameEvent = sameTrack && prior?.statusTimestampMS == state.statusTimestampMS &&
+                prior?.statusVersion == state.statusVersion && prior?.rawProgressMS == state.rawProgressMS &&
+                prior?.anchor?.isPaused == anchor.isPaused
+            if state.isServerDisconnect {
+                confidence = .unknown
+                effective = anchor
                 return anchor
             }
-            guard let prior = previous, prior.track?.id == track.id,
-                  prior.activeID == state.activeID, prior.statusDeviceID == state.statusDeviceID,
-                  let old = prior.anchor, old.isPaused,
-                  old.durationMS == anchor.durationMS,
-                  anchor.positionMS < anchor.durationMS else {
-                inferred = nil
+            if state.isStatusAuthoritative || !anchor.isPaused {
+                confidence = .reported
+                effective = anchor
                 return anchor
             }
-            let elapsed = old.observedAt.duration(to: anchor.observedAt)
-            let parts = elapsed.components
-            let elapsedMS = Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
-            let advance = Double(anchor.positionMS - old.positionMS)
-            let expected = elapsedMS * anchor.speed
-
-            if prior.statusTimestampMS != state.statusTimestampMS,
-               elapsedMS >= 750, elapsedMS <= 45_000, advance >= 500,
-               abs(advance - expected) <= max(350, expected * 0.25) {
-                let corrected = PlaybackAnchor(positionMS: anchor.positionMS, durationMS: anchor.durationMS,
-                                               isPaused: false, speed: anchor.speed, observedAt: anchor.observedAt)
-                inferred = corrected
-                return corrected
+            if sameEvent, let old {
+                if confidence == .inferred && !old.isPaused {
+                    let position = old.position(at: anchor.observedAt, freshness: .seconds(86_400))
+                    effective = atPosition(position, paused: position >= anchor.durationMS)
+                } else {
+                    effective = atPosition(old.positionMS, paused: old.isPaused)
+                }
+                return effective
             }
-            // Duplicate snapshots do not confirm continued playback or renew
-            // freshness. A new status version or discontinuity ends inference.
-            if advance == 0, prior.statusTimestampMS == state.statusTimestampMS,
-               let inferred, !inferred.isStale(at: anchor.observedAt),
-               inferred.position(at: anchor.observedAt) < inferred.durationMS {
-                return inferred
+            guard sameTrack, let prior, let old,
+                  let oldProgress = prior.rawProgressMS, let progress = state.rawProgressMS else {
+                confidence = .unknown
+                effective = anchor
+                return anchor
             }
-            inferred = nil
-            return anchor
+            let elapsedMS: Double
+            if let before = prior.statusTimestampMS, let after = state.statusTimestampMS,
+               before > 0, after > before {
+                elapsedMS = Double(after - before)
+            } else if let before = prior.statusVersion, let after = state.statusVersion,
+                      before != 0, after != 0, before != after, state.statusDeviceID != nil {
+                let elapsed = prior.anchor?.observedAt.duration(to: anchor.observedAt).components
+                elapsedMS = Double(elapsed?.seconds ?? 0) * 1000 + Double(elapsed?.attoseconds ?? 0) / 1e15
+            } else {
+                confidence = .unknown
+                effective = anchor
+                return anchor
+            }
+            guard elapsedMS >= 500, elapsedMS <= 600_000 else {
+                confidence = .unknown
+                effective = anchor
+                return anchor
+            }
+            let advance = Double(progress - oldProgress)
+            if abs(advance) <= 250, old.isPaused {
+                confidence = .inferred
+                effective = atPosition(progress, paused: false)
+            } else if advance > 0, abs(advance - elapsedMS * old.speed) <= 1_500 {
+                confidence = .inferred
+                effective = atPosition(progress, paused: true)
+            } else if confidence == .inferred {
+                effective = atPosition(progress, paused: old.isPaused)
+            } else {
+                confidence = .unknown
+                effective = anchor
+            }
+            return effective
         }
     }
 
@@ -240,7 +342,7 @@ public enum YnisonWire {
     }
 
     public static func socketRequest(token: String, deviceID: String, redirect: Redirect?,
-                                     profile: ObserverProfile = .mobile) throws -> URLRequest {
+                                     profile: ObserverProfile = .web) throws -> URLRequest {
         guard validToken(token) else { throw YnisonFailure.unauthorized }
         let host = redirect?.host ?? redirectHost
         let path = redirect == nil ? redirectPath : statePath
@@ -262,7 +364,7 @@ public enum YnisonWire {
         return request
     }
 
-    public static func registration(deviceID: String, profile: ObserverProfile = .mobile) throws -> String {
+    public static func registration(deviceID: String, profile: ObserverProfile = .web) throws -> String {
         var info = ["deviceId": deviceID, "type": profile.type, "title": "LyriTakt",
                     "appName": profile.appName]
         if let version = profile.appVersion { info["appVersion"] = version }
@@ -320,13 +422,16 @@ public enum YnisonWire {
         let frameMS = reportedFrameMS.flatMap { $0 > 0 ? $0 : nil } ?? receivedAtMS
         let sourceID = (version?.wire("deviceId", "device_id") as? String).flatMap { $0.isEmpty ? nil : $0 }
         let statusMS = integer(version?.wire("timestampMs", "timestamp_ms"))
+        let statusVersion = integer(version?["version"])
+        let rawProgress = status.map { integer($0.wire("progressMs", "progress_ms")) ?? 0 }
         let queueVersion = queue?["version"] as? [String: Any]
         let queueID = (queueVersion?.wire("deviceId", "device_id") as? String).flatMap { $0.isEmpty ? nil : $0 }
         let queueMS = integer(queueVersion?.wire("timestampMs", "timestamp_ms"))
         let anchor = player.flatMap { parseAnchor($0, frameMS: frameMS, observedAt: observedAt) }
         return State(devices: devices, activeID: activeID, track: track, anchor: anchor,
                      queueItemCount: list.count, hasStatus: status != nil,
-                     statusDeviceID: sourceID, statusTimestampMS: statusMS, frameTimestampMS: frameMS,
+                     statusDeviceID: sourceID, statusTimestampMS: statusMS, statusVersion: statusVersion,
+                     rawProgressMS: rawProgress, frameTimestampMS: frameMS,
                      queueDeviceID: queueID, queueTimestampMS: queueMS)
     }
 
@@ -381,9 +486,16 @@ public enum YnisonWire {
             let grpc = integer(error.wire("grpc_code", "grpcCode"))
             if http == 401 || http == 403 || grpc == 7 || grpc == 16 { throw YnisonFailure.unauthorized }
             if http == 429 || grpc == 8 { throw YnisonFailure.throttled(60) }
-            let details = (error["details"] ?? error.wire("extra_headers", "extraHeaders")) as? [String: Any]
-            if details?["ynison-error-code"] as? String == "400090001" { throw YnisonFailure.displaced }
-            throw YnisonFailure.unavailable
+            let primary = error["details"] as? [String: Any]
+            let details = primary?.isEmpty == false ? primary : error.wire("extra_headers", "extraHeaders") as? [String: Any]
+            let code = integer(details?["ynison-error-code"])
+            if code == 400090001 { throw YnisonFailure.displaced }
+            let goAway = max(0, integer(details?["ynison-go-away-for-seconds"]) ?? 0)
+            let backoff = (details?["ynison-backoff-millis"] as? String)?
+                .split(separator: ":").compactMap { Int($0) }.first(where: { $0 > 0 }) ?? 0
+            let seconds = max(goAway, min(3600, backoff / 1000 + (backoff % 1000 == 0 ? 0 : 1)))
+            throw YnisonServerRejection(http: http, grpc: grpc, code: code,
+                                        failure: seconds > 0 ? .throttled(min(3600, seconds)) : .unavailable)
         }
         return object
     }

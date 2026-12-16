@@ -259,20 +259,65 @@ final class YnisonTests: XCTestCase {
         XCTAssertNil(state.playbackSourceID(preferred: nil, nowMS: 1_700_000_005_000, anyDevice: true))
     }
 
-    func testAccountTrackerInfersMotionFromSuccessivePausedPositions() throws {
+    func testPassivePauseResumeSequenceWithIdenticalRawPauseFlag() throws {
         let start = ContinuousClock().now
         var tracker = YnisonWire.AccountPlaybackTracker()
-        let first = try pausedAccountFrame(position: 1000, version: 1, at: start)
-        let secondTime = start.advanced(by: .seconds(2))
-        let second = try pausedAccountFrame(position: 3000, version: 2, at: secondTime)
+        let first = try pausedAccountFrame(position: 1000, version: 1000, at: start)
         XCTAssertEqual(tracker.resolve(first)?.isPaused, true)
-        let inferred = try XCTUnwrap(tracker.resolve(second))
-        XCTAssertFalse(inferred.isPaused)
-        XCTAssertEqual(inferred.position(at: secondTime.advanced(by: .seconds(1))), 4000)
-        let duplicate = try pausedAccountFrame(position: 3000, version: 2, at: secondTime.advanced(by: .seconds(1)))
-        XCTAssertEqual(tracker.resolve(duplicate), inferred)
-        let stopped = try pausedAccountFrame(position: 3000, version: 3, at: secondTime.advanced(by: .seconds(2)))
-        XCTAssertEqual(tracker.resolve(stopped)?.isPaused, true)
+        XCTAssertEqual(tracker.confidence, .unknown)
+        let resumeTime = start.advanced(by: .seconds(2))
+        let resumed = try pausedAccountFrame(position: 1000, version: 3000, at: resumeTime)
+        XCTAssertEqual(tracker.resolve(resumed)?.isPaused, false)
+        XCTAssertEqual(tracker.confidence, .inferred)
+        let duplicate = try pausedAccountFrame(position: 1000, version: 3000, at: resumeTime.advanced(by: .seconds(1)))
+        XCTAssertEqual(tracker.resolve(duplicate)?.positionMS, 2000)
+        let paused = try pausedAccountFrame(position: 5000, version: 7000, at: start.advanced(by: .seconds(6)))
+        XCTAssertEqual(tracker.resolve(paused)?.isPaused, true)
+        XCTAssertEqual(tracker.confidence, .inferred)
+    }
+
+    func testPartialFramesPreserveQueueAndStatusAndClearDisconnectOwnership() throws {
+        var accumulator = YnisonWire.StateAccumulator()
+        let start = ContinuousClock().now
+        func ingest(_ json: String, at time: ContinuousClock.Instant) throws -> YnisonWire.State {
+            try XCTUnwrap(accumulator.ingest(Data(json.utf8), observerID: "observer", observedAt: time))
+        }
+        let initial = try ingest(String(decoding: fixture(), as: UTF8.self), at: start)
+        XCTAssertNotNil(initial.track)
+        let updated = try ingest(#"{"player_state":{"status":{"duration_ms":90000,"progress_ms":7000,"paused":true,"version":{"device_id":"head-unit","timestamp_ms":1700000006000}}}}"#, at: start.advanced(by: .seconds(1)))
+        XCTAssertEqual(updated.track?.id, initial.track?.id)
+        XCTAssertEqual(updated.activeID, initial.activeID)
+        XCTAssertEqual(updated.anchor?.isPaused, true)
+        let echo = try ingest(#"{"playerState":{"status":{"paused":true,"version":{"deviceId":"observer"}}}}"#, at: start.advanced(by: .seconds(2)))
+        XCTAssertEqual(echo.anchor?.positionMS, 7000)
+        let devices = try ingest(#"{"devices":[]}"#, at: start.advanced(by: .seconds(3)))
+        XCTAssertEqual(devices.track?.id, initial.track?.id)
+        XCTAssertEqual(devices.anchor?.positionMS, 7000)
+        let disconnect = try ingest(#"{"player_state":{"status":{"duration_ms":90000,"progress_ms":8000,"paused":true,"version":{"device_id":"server-paused-on-active-device-disconnecting"}}}}"#, at: start.advanced(by: .seconds(4)))
+        XCTAssertNil(disconnect.activeID)
+        XCTAssertTrue(disconnect.isServerDisconnect)
+    }
+
+    func testJournalUsesAliasesAndBoundedHistory() throws {
+        var journal = YnisonJournal()
+        let state = try statusFixture(author: "private-author")
+        journal.record(state, chosenID: "private-device", effective: state.anchor, confidence: .unknown)
+        let exported = journal.export(version: "test", os: "test")
+        XCTAssertFalse(exported.contains("private-author"))
+        XCTAssertFalse(exported.contains("private-device"))
+        XCTAssertFalse(exported.contains("Fixture"))
+        XCTAssertTrue(exported.contains("rawPos="))
+        for _ in 0..<1300 { journal.event("marker") }
+        XCTAssertEqual(journal.count, 1200)
+    }
+
+    func testServerBackoffAndNumericCodes() throws {
+        let data = Data(#"{"error":{"http_code":503,"grpc_code":14,"details":{},"extra_headers":{"ynison-error-code":"300100001","ynison-go-away-for-seconds":"12"}}}"#.utf8)
+        XCTAssertThrowsError(try YnisonWire.state(from: data, observedAt: ContinuousClock().now)) {
+            let error = $0 as? YnisonServerRejection
+            XCTAssertEqual(error?.code, 300100001)
+            XCTAssertEqual(error?.failure, .throttled(12))
+        }
     }
 
     func testAccountTrackerDoesNotInventMotionForStaticFramesOrSeeks() throws {
