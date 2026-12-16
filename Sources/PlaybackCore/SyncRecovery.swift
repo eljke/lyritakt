@@ -17,12 +17,16 @@ public struct ReconnectBackoff: Sendable {
 
 /// Server-directed windows survive UI reconnects and app relaunches.
 public enum YnisonRetryWindow {
+    // Ynison may return hour-long go-away windows for transient unavailability.
+    // Probe gently once per minute instead of making the observer disappear for an hour.
+    public static let maximumGoAwayProbeSeconds = 60
     public static func serverDelay(goAway: Int, ladder: [Int], isLimited: Bool, code: Int?) -> Int? {
         // A server go-away must never be shortened to the local backoff cap.
         let first = ladder.filter { $0 > 0 }.min() ?? 0
         let backoff = first / 1000 + (first % 1000 == 0 ? 0 : 1)
         let fallback = isLimited ? 60 : (code == 500140000 && goAway <= 0 ? 300 : 0)
-        let seconds = max(max(goAway, backoff), fallback)
+        let boundedGoAway = min(max(0, goAway), maximumGoAwayProbeSeconds)
+        let seconds = max(max(boundedGoAway, backoff), fallback)
         return seconds > 0 ? seconds : nil
     }
 
