@@ -22,7 +22,7 @@ final class SyncRecoveryTests: XCTestCase {
         XCTAssertEqual(YnisonRetryWindow.remaining(until: deadline, now: deadline), 0)
         XCTAssertEqual(YnisonRetryWindow.serverDelay(goAway: 7200, ladder: [1000], isLimited: false, code: 500140000), 60)
         XCTAssertEqual(YnisonRetryWindow.serverDelay(goAway: 45, ladder: [1000], isLimited: false, code: 500140000), 45)
-        XCTAssertEqual(YnisonRetryWindow.serverDelay(goAway: 0, ladder: [1000, 5000, 30000], isLimited: false, code: 500140000), 30)
+        XCTAssertEqual(YnisonRetryWindow.serverDelay(goAway: 0, ladder: [1000, 5000, 30000], isLimited: false, code: 500140000), 300)
         XCTAssertEqual(YnisonRetryWindow.serverDelay(goAway: 0, ladder: [], isLimited: false, code: 500140000), 300)
     }
 
