@@ -1,6 +1,8 @@
 import ActivityKit
+import CoreTransferable
 import PlaybackCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DiagnosticsScreen: View {
     let model: PlayerModel
@@ -16,6 +18,13 @@ struct DiagnosticsScreen: View {
                 LabeledContent("Токен", value: model.hasToken ? "Сохранён" : "Отсутствует")
                 LabeledContent("Устройства iOS", value: "Онлайн: \(model.devices.count) из \(model.knownIOSCount)")
                 LabeledContent("Кадры Ynison", value: String(model.syncMetrics.receivedFrames))
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let remaining = model.retryRemaining(at: context.date)
+                    if remaining > 0 {
+                        LabeledContent("Повтор через", value: "\(remaining / 60) мин \(remaining % 60) с")
+                            .monospacedDigit()
+                    }
+                }
                 if !model.lastYnisonStateSummary.isEmpty {
                     Text(model.lastYnisonStateSummary).font(.footnote)
                         .textSelection(.enabled)
@@ -33,12 +42,16 @@ struct DiagnosticsScreen: View {
             }
             Section("Журнал Ynison") {
                 LabeledContent("Записей", value: String(model.ynisonLog.count))
-                ShareLink(item: model.ynisonLog.export(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?", os: UIDevice.current.systemVersion)) {
-                    Label("Поделиться журналом", systemImage: "square.and.arrow.up")
+                ShareLink(item: YnisonJournalExport(
+                    text: model.ynisonLog.export(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?", os: UIDevice.current.systemVersion),
+                    version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
+                    profile: model.useMobileYnisonProfile ? "mobile" : "web",
+                    date: Date())) {
+                    Label("Поделиться журналом (.txt)", systemImage: "square.and.arrow.up")
                 }
                 Button("Отметить начало теста") { model.markYnisonLog() }
                 Button("Очистить журнал", role: .destructive) { model.clearYnisonLog() }
-                Text("Последние 1200 событий в памяти приложения. Без токенов, названий песен, билетов и настоящих ID. Отправляется только по вашему действию.")
+                Text("Последние 1200 событий, включая переходы в фон и ожидание сервера. Экспорт UTF-8 TXT. Без токенов, названий песен, билетов и настоящих ID. Отправляется только по вашему действию.")
                     .font(.footnote)
             }
             Section("Текст") {
@@ -90,9 +103,39 @@ private extension YnisonDiagnostic.Reason {
         case .timeout: return "Сервер не ответил вовремя"
         case .invalidFrame: return "Неизвестный формат ответа"
         case .server: return "Сервер отклонил запрос"
-        case .serverCodes(let http, let grpc, let code):
-            return "HTTP \(http.map(String.init) ?? "—") · gRPC \(grpc.map(String.init) ?? "—") · Ynison \(code.map(String.init) ?? "—")"
+        case .serverCodes(let http, let grpc, let code, let goAway, let backoff):
+            return "HTTP \(http.map(String.init) ?? "—") · gRPC \(grpc.map(String.init) ?? "—") · Ynison \(code.map(String.init) ?? "—") · go-away \(goAway) с · backoff \(backoff.map(String.init).joined(separator: ":")) мс"
         case .unknown: return "Не удалось завершить запрос"
+        }
+    }
+}
+
+private struct YnisonJournalExport: Transferable, Sendable {
+    let text: String
+    let version: String
+    let profile: String
+    let date: Date
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .plainText) { item in
+            let formatter = ISO8601DateFormatter()
+            let stamp = formatter.string(from: item.date).replacingOccurrences(of: ":", with: "-")
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("YnisonExports", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            // Bound temporary exports without removing a file currently shared.
+            if let files = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) {
+                for file in files {
+                    if let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                       item.date.timeIntervalSince(modified) > 86400 {
+                        try? FileManager.default.removeItem(at: file)
+                    }
+                }
+            }
+            let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent("LyriTakt-\(item.version)-\(item.profile)-\(stamp).txt")
+            try Data(item.text.utf8).write(to: url, options: [.atomic, .completeFileProtection])
+            return SentTransferredFile(url)
         }
     }
 }

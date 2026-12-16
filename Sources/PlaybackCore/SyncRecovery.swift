@@ -15,6 +15,29 @@ public struct ReconnectBackoff: Sendable {
     }
 }
 
+/// Server-directed windows survive UI reconnects and app relaunches.
+public enum YnisonRetryWindow {
+    public static func serverDelay(goAway: Int, ladder: [Int], isLimited: Bool, code: Int?) -> Int? {
+        // A server go-away must never be shortened to the local backoff cap.
+        let first = ladder.filter { $0 > 0 }.min() ?? 0
+        let backoff = first / 1000 + (first % 1000 == 0 ? 0 : 1)
+        let fallback = isLimited ? 60 : (code == 500140000 && goAway <= 0 ? 300 : 0)
+        let seconds = max(max(goAway, backoff), fallback)
+        return seconds > 0 ? seconds : nil
+    }
+
+    public static func deadline(now: Date, current: Date?, delay: Int) -> Date {
+        max(current ?? now, now.addingTimeInterval(Double(max(0, delay))))
+    }
+
+    public static func remaining(until: Date?, now: Date) -> Int {
+        guard let until else { return 0 }
+        let seconds = until.timeIntervalSince(now)
+        guard seconds.isFinite, seconds > 0 else { return 0 }
+        return Int(min(seconds.rounded(.up), Double(Int32.max)))
+    }
+}
+
 /// Aggregate local observations, deliberately without track or device identities.
 public struct SyncRecoveryMetrics: Equatable, Codable, Sendable {
     public private(set) var connectionAttempts = 0

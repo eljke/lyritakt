@@ -485,17 +485,22 @@ public enum YnisonWire {
             let http = integer(error.wire("http_code", "httpCode"))
             let grpc = integer(error.wire("grpc_code", "grpcCode"))
             if http == 401 || http == 403 || grpc == 7 || grpc == 16 { throw YnisonFailure.unauthorized }
-            if http == 429 || grpc == 8 { throw YnisonFailure.throttled(60) }
-            let primary = error["details"] as? [String: Any]
-            let details = primary?.isEmpty == false ? primary : error.wire("extra_headers", "extraHeaders") as? [String: Any]
-            let code = integer(details?["ynison-error-code"])
+            let primary = error["details"] as? [String: Any] ?? [:]
+            let extra = error.wire("extra_headers", "extraHeaders") as? [String: Any] ?? [:]
+            let details = extra.merging(primary) { _, value in value }
+            let code = integer(details["ynison-error-code"])
             if code == 400090001 { throw YnisonFailure.displaced }
-            let goAway = max(0, integer(details?["ynison-go-away-for-seconds"]) ?? 0)
-            let backoff = (details?["ynison-backoff-millis"] as? String)?
-                .split(separator: ":").compactMap { Int($0) }.first(where: { $0 > 0 }) ?? 0
-            let seconds = max(goAway, min(3600, backoff / 1000 + (backoff % 1000 == 0 ? 0 : 1)))
-            throw YnisonServerRejection(http: http, grpc: grpc, code: code,
-                                        failure: seconds > 0 ? .throttled(min(3600, seconds)) : .unavailable)
+            let goAway = max(0, integer(details["ynison-go-away-for-seconds"]) ?? 0)
+            let ladder = (details["ynison-backoff-millis"] as? String)?
+                .split(separator: ":").compactMap { Int($0) }.filter { $0 >= 0 }.sorted() ?? []
+            let delay = YnisonRetryWindow.serverDelay(goAway: goAway, ladder: ladder,
+                                                      isLimited: http == 429 || grpc == 8, code: code)
+            if http == 429 || grpc == 8, code == nil, goAway == 0, ladder.isEmpty {
+                throw YnisonFailure.throttled(delay ?? 60)
+            }
+            throw YnisonServerRejection(http: http, grpc: grpc, code: code, goAwaySeconds: goAway,
+                                        backoffMillis: ladder,
+                                        failure: delay.map { .throttled($0) } ?? .unavailable)
         }
         return object
     }

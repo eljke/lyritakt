@@ -78,7 +78,7 @@ final class YnisonService {
             while !Task.isCancelled {
                 do {
                     let frame = try await checked(.state, socket) {
-                        let data = try await receive(socket, deadline: .seconds(hadState ? 30 : 12),
+                        let data = try await receive(socket, deadline: .seconds(hadState ? 120 : 12),
                                                      timeout: hadState ? .idle : .unavailable)
                         try Task.checkCancellation()
                         let state = try accumulator.ingest(data, observerID: deviceID, observedAt: clock.now,
@@ -91,9 +91,8 @@ final class YnisonService {
                     hadState = true
                 } catch let diagnostic as YnisonDiagnostic where hadState && diagnostic.failure == .idle {
                     onTrace("idle snapshot refresh")
-                    // Event-driven players may be silent during a song. Renew the
-                    // snapshot before the 45-second playback freshness deadline.
-                    // Do not clear the last valid anchor or count this as an error.
+                    // Event-driven players may be silent. Limit refresh churn;
+                    // a quiet socket does not establish playback freshness.
                     return
                 }
             }
@@ -128,7 +127,8 @@ final class YnisonService {
             }
             if let rejection = error as? YnisonServerRejection {
                 throw YnisonDiagnostic(stage: stage, reason: .serverCodes(http: rejection.http, grpc: rejection.grpc,
-                                                                         code: rejection.code), failure: rejection.failure)
+                                                                         code: rejection.code, goAway: rejection.goAwaySeconds,
+                                                                         backoffMillis: rejection.backoffMillis), failure: rejection.failure)
             }
             if let failure = error as? YnisonFailure {
                 let reason: YnisonDiagnostic.Reason

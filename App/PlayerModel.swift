@@ -112,19 +112,32 @@ final class PlayerModel {
         didSet {
             guard oldValue != anyPlaybackDevice else { return }
             UserDefaults.standard.set(anyPlaybackDevice, forKey: "ynison.anyPlaybackDevice")
-            if mode == .ynison && hasToken { reconnect() }
+            ynisonLog.event("filter anyDevice=\(anyPlaybackDevice)")
+            if mode == .ynison && hasToken { refreshSelection() }
         }
     }
     var useMobileYnisonProfile = UserDefaults.standard.bool(forKey: "ynison.experimentalMobileProfile") {
         didSet {
             guard oldValue != useMobileYnisonProfile else { return }
             UserDefaults.standard.set(useMobileYnisonProfile, forKey: "ynison.experimentalMobileProfile")
+            ynisonLog.event("profile changed mobile=\(useMobileYnisonProfile)")
+            lastState = nil
+            accountPlaybackTracker.reset()
             if mode == .ynison && hasToken { reconnect() }
         }
     }
     private(set) var ynisonLog = YnisonJournal()
-    func clearYnisonLog() { ynisonLog = YnisonJournal() }
-    func markYnisonLog() { ynisonLog.event("manual test marker") }
+    func clearYnisonLog() {
+        ynisonLog = YnisonJournal()
+        logContext("journal cleared")
+    }
+    func markYnisonLog() { logContext("manual test marker") }
+    func logContext(_ event: String) {
+        ynisonLog.event("\(event) mode=\(mode.rawValue) tokenPresent=\(hasToken) mobile=\(useMobileYnisonProfile) anyDevice=\(anyPlaybackDevice) terminal=\(terminal) wait=\(retryRemaining())s frames=\(syncMetrics.receivedFrames)")
+        if let diagnostic = lastYnisonDiagnostic {
+            ynisonLog.event("last error stage=\(diagnostic.stage) reason=\(diagnostic.reason) action=\(diagnostic.failure)")
+        }
+    }
     private(set) var track: YnisonWire.Track?
     private(set) var artist = ""
     private(set) var remoteAnchor: PlaybackAnchor?
@@ -151,7 +164,38 @@ final class PlayerModel {
     private var importedLines: [TimedLine] = [] {
         didSet { if oldValue != importedLines { lyricsRevision = UUID() } }
     }
-    private var networkNotBefore: ContinuousClock.Instant?
+    private static let retryKey = "ynison.serverNotBefore.v1"
+    private var retryDate: Date? = UserDefaults.standard.object(forKey: retryKey) as? Date
+    private var retryMonotonic: ContinuousClock.Instant?
+    private var nextDial: ContinuousClock.Instant?
+    private var retryBackoff = ReconnectBackoff()
+    private var lastState: YnisonWire.State?
+    private var observingID: UUID?
+
+    func retryRemaining(at date: Date = Date()) -> Int {
+        let wall = YnisonRetryWindow.remaining(until: retryDate, now: date)
+        guard let deadline = retryMonotonic, deadline > clock.now else { return wall }
+        let seconds = clock.now.duration(to: deadline).components
+        return max(wall, Int(min(seconds.seconds + (seconds.attoseconds > 0 ? 1 : 0), Int64(Int32.max))))
+    }
+
+    private func honorServerDelay(_ seconds: Int) {
+        let date = YnisonRetryWindow.deadline(now: Date(), current: retryDate, delay: seconds)
+        retryDate = date
+        UserDefaults.standard.set(date, forKey: Self.retryKey)
+        let wait = max(seconds, YnisonRetryWindow.remaining(until: date, now: Date()))
+        retryMonotonic = clock.now.advanced(by: .seconds(wait))
+        ynisonLog.event("server wait requested=\(seconds)s effective=\(retryRemaining())s until=\(Int(date.timeIntervalSince1970))")
+    }
+
+    private func refreshSelection() {
+        guard retryRemaining() == 0, let state = lastState, let anchor = state.anchor,
+              !anchor.isStale(at: clock.now) else {
+            clearTrack(discardImport: false, resetTracker: false)
+            return
+        }
+        apply(state, remember: false)
+    }
     private var activeSourceID: String?
     private var accountPlaybackTracker = YnisonWire.AccountPlaybackTracker()
     private var terminal = false
@@ -273,18 +317,25 @@ final class PlayerModel {
     func choosePhone(_ id: String) {
         preferredPhone = id
         ynisonLog.event("preferred phone changed; automatic=\(id.isEmpty)")
-        clearTrack()
-        connectionID = UUID()
+        refreshSelection()
     }
 
     func suspend() {
+        logContext("observation suspended")
         guard mode == .ynison else { return }
-        clearTrack(discardImport: false)
-        if hasToken && !terminal { remoteStatus = "Обновляем песню…" }
+        lastState = nil
+        clearTrack(discardImport: false, resetTracker: false)
+        if hasToken && !terminal { remoteStatus = retryRemaining() > 0 ? "Сервис просит подождать" : "Обновляем песню…" }
     }
 
     func reconnect() {
-        clearTrack(discardImport: false)
+        logContext("manual reconnect requested")
+        if retryRemaining() > 0, observingID == connectionID {
+            remoteStatus = "Сервис просит подождать"
+            return
+        }
+        lastState = nil
+        clearTrack(discardImport: false, resetTracker: false)
         terminal = false
         waitingForUnlock = false
         connectionID = UUID()
@@ -303,8 +354,14 @@ final class PlayerModel {
     }
 
     func observe() async {
-        guard remoteObservationAllowed else { return }
+        logContext("observe entered")
+        guard remoteObservationAllowed else { logContext("observe blocked"); return }
         let currentID = connectionID
+        observingID = currentID
+        defer {
+            if observingID == currentID { observingID = nil }
+            logContext("observe ended cancelled=\(Task.isCancelled)")
+        }
         let token: String
         do {
             guard let storedToken = try TokenVault.read() else {
@@ -321,17 +378,26 @@ final class PlayerModel {
 
         waitingForUnlock = false
         remoteStatus = "Подключаемся…"
-        var backoff = ReconnectBackoff()
         while !Task.isCancelled && connectionID == currentID && remoteObservationAllowed {
             do {
-                if let deadline = networkNotBefore, clock.now < deadline {
+                let wait = retryRemaining()
+                if wait > 0 {
                     remoteStatus = "Сервис просит подождать"
+                    ynisonLog.event("waiting before network attempt remaining=\(wait)s")
+                    // Recheck long wall-clock windows periodically, without dialing.
+                    try await Task.sleep(for: .seconds(min(wait, 60)))
+                    continue
+                }
+                if let deadline = nextDial, clock.now < deadline {
+                    ynisonLog.event("local reconnect cooldown")
                     try await clock.sleep(until: deadline)
                 }
                 try Task.checkCancellation()
                 motionProbe.expireIfNeeded()
-                guard remoteObservationAllowed else { return }
+                guard remoteObservationAllowed, connectionID == currentID else { logContext("network attempt cancelled"); return }
+                if retryRemaining() > 0 { continue }
                 syncMetrics.recordAttempt()
+                nextDial = clock.now.advanced(by: .seconds(5))
                 let profile: YnisonWire.ObserverProfile = useMobileYnisonProfile ? .mobile : .web
                 let connectedAt = clock.now
                 ynisonLog.event("connect profile=\(useMobileYnisonProfile ? "mobile" : "web") anyDevice=\(anyPlaybackDevice)")
@@ -345,11 +411,13 @@ final class PlayerModel {
                     }
                     self.motionProbe.expireIfNeeded()
                     guard self.remoteObservationAllowed else { throw CancellationError() }
-                    if connectedAt.duration(to: self.clock.now) >= .seconds(60) || frame.isStatusAuthoritative { backoff.reset() }
+                    if connectedAt.duration(to: self.clock.now) >= .seconds(60) || frame.isStatusAuthoritative { self.retryBackoff.reset() }
                     self.lastYnisonDiagnostic = nil
                     self.syncMetrics.recordFrame()
                     self.apply(frame)
                 }
+                ynisonLog.event("socket completed; scheduling refresh")
+                nextDial = max(nextDial ?? clock.now, clock.now.advanced(by: .seconds(5)))
             } catch {
                 guard !(error is CancellationError), !Task.isCancelled,
                       connectionID == currentID, remoteObservationAllowed else { return }
@@ -369,13 +437,17 @@ final class PlayerModel {
                     }
                     return
                 case .throttled(let seconds):
+                    lastState = nil
                     clearTrack(discardImport: false, resetTracker: false)
-                    networkNotBefore = clock.now.advanced(by: .seconds(seconds))
+                    honorServerDelay(seconds)
+                    remoteStatus = "Сервис просит подождать"
                 case .idle, .unavailable:
                     clearTrack(discardImport: false, resetTracker: false)
                     remoteStatus = "Восстанавливаем соединение…"
-                    let delay = backoff.nextDelay(jitter: Double.random(in: 0...1))
-                    do { try await Task.sleep(for: delay) }
+                    let delay = retryBackoff.nextDelay(jitter: Double.random(in: 0...1))
+                    nextDial = max(nextDial ?? clock.now, clock.now.advanced(by: delay))
+                    ynisonLog.event("local backoff=\(delay)")
+                    do { try await clock.sleep(until: nextDial ?? clock.now) }
                     catch { return }
                 }
             }
@@ -507,7 +579,8 @@ final class PlayerModel {
         String(decoding: value.utf8.prefix(220), as: UTF8.self)
     }
 
-    private func apply(_ state: YnisonWire.State) {
+    private func apply(_ state: YnisonWire.State, remember: Bool = true) {
+        if remember { lastState = state }
         lastYnisonStateSummary = "Профиль: \(useMobileYnisonProfile ? "mobile" : "web") · Устройства: \(state.devices.count) · активное: \(state.activeID == nil ? "нет" : (state.activeDeviceKnown ? "есть" : "не в списке")) · очередь: \(state.queueItemCount) · трек: \(state.track == nil ? "нет" : "есть") · позиция: \(state.anchor == nil ? "нет" : "есть")"
         let phones = state.devices.filter { $0.isIOS && $0.canBePlayer != false }
         knownIOSCount = phones.count
@@ -618,6 +691,7 @@ final class PlayerModel {
 
     private func resetRemote() {
         connectionID = UUID()
+        lastState = nil
         preferredPhone = ""
         devices = []
         knownIOSCount = 0

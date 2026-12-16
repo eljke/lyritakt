@@ -2,6 +2,8 @@ public struct YnisonServerRejection: Error, Equatable, Sendable {
     public let http: Int?
     public let grpc: Int?
     public let code: Int?
+    public let goAwaySeconds: Int
+    public let backoffMillis: [Int]
     public let failure: YnisonFailure
 }
 
@@ -14,7 +16,7 @@ public struct YnisonDiagnostic: Error, Equatable, Sendable {
         case timeout
         case invalidFrame
         case server
-        case serverCodes(http: Int?, grpc: Int?, code: Int?)
+        case serverCodes(http: Int?, grpc: Int?, code: Int?, goAway: Int, backoffMillis: [Int])
         case unknown
     }
 
@@ -33,6 +35,7 @@ public struct YnisonDiagnostic: Error, Equatable, Sendable {
         switch httpStatus {
         case 401, 403: failure = .unauthorized
         case 429: failure = .throttled(RetryDelay.seconds(retryAfter))
+        case 503 where retryAfter != nil: failure = .throttled(RetryDelay.seconds(retryAfter))
         default: failure = .unavailable
         }
         return Self(stage: stage, reason: .http(httpStatus), failure: failure)

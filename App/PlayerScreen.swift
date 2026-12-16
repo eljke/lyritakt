@@ -138,6 +138,7 @@ struct PlayerScreen: View {
             if !isObserving { model.suspend() }
         }
         .onChange(of: scenePhase) { _, phase in
+            model.logContext("scene phase=\(String(describing: phase))")
             model.motionProbe.expireIfNeeded()
             if phase == .active { model.resumeAfterUnlock() }
         }
@@ -351,6 +352,13 @@ struct PlayerScreen: View {
             } else if model.hasToken {
                 Image(systemName: "iphone").font(.largeTitle).foregroundStyle(.secondary)
                 Text(model.remoteStatus).font(.headline)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let remaining = model.retryRemaining(at: context.date)
+                    if remaining > 0 {
+                        Text("Повтор через \(remaining / 60) мин \(remaining % 60) с")
+                            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
             } else {
                 Image(systemName: "music.note").font(.largeTitle).foregroundStyle(.secondary)
                 Text("Подключите Яндекс Музыку").font(.title2.bold())

@@ -396,6 +396,18 @@ final class YnisonTests: XCTestCase {
         }
     }
 
+    func testGoAwayDurationAndCodesArePreserved() throws {
+        let json = #"{"error":{"http_code":503,"grpc_code":14,"details":{"ynison-error-code":"500140000"},"extra_headers":{"ynison-go-away-for-seconds":"7200","ynison-backoff-millis":"0:1000:5000"}}}"#
+        XCTAssertThrowsError(try YnisonWire.state(from: Data(json.utf8), observedAt: ContinuousClock().now)) {
+            let rejection = $0 as? YnisonServerRejection
+            XCTAssertEqual(rejection?.code, 500140000)
+            XCTAssertEqual(rejection?.goAwaySeconds, 7200)
+            XCTAssertEqual(rejection?.backoffMillis, [0, 1000, 5000])
+            XCTAssertEqual(rejection?.failure, .throttled(7200))
+        }
+        XCTAssertEqual(YnisonDiagnostic.handshake(.state, httpStatus: 503, retryAfter: "17").failure, .throttled(17))
+    }
+
     private func redirectData(host: String) throws -> Data {
         try JSONSerialization.data(withJSONObject: ["host": host, "redirectTicket": "test-ticket", "sessionId": "123"])
     }
