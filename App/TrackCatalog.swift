@@ -16,7 +16,7 @@ final class TrackCatalog {
             switch self {
             case .denied: return "Сервис отказал в доступе. Выберите свой текст."
             case .malformed: return "Не удалось прочитать ответ. Попробуйте позже."
-            case .missing: return "Для этой версии песни текста нет. Загрузите свой текст."
+            case .missing: return "Синхронный текст не найден в LRCLIB. Можно загрузить свой."
             case .limited: return "Слишком много запросов. Повторите позже."
             case .unavailable: return "Сервис недоступен. Проверьте сеть и повторите."
             case .incomplete: return "Песня не найдена. Проверьте название и исполнителя."
@@ -89,19 +89,35 @@ final class TrackCatalog {
 
     func lines(for song: Recording) async throws -> [TimedLine] {
         guard let request = song.request else { throw Failure.incomplete }
+        try await waitForLookup()
+        do {
+            let data = try await fetch(request, missing: .missing)
+            try Task.checkCancellation()
+            let lines = try song.lyrics(from: data)
+            if !lines.isEmpty { return lines }
+        } catch Failure.missing {
+            // Search other releases of the same recording.
+        } catch is DecodingError {
+            throw Failure.malformed
+        }
+        guard let fallback = song.searchRequest else { throw Failure.missing }
+        try await waitForLookup()
+        let data = try await fetch(fallback, missing: .missing)
+        try Task.checkCancellation()
+        let lines: [TimedLine]
+        do { lines = try song.searchLyrics(from: data) }
+        catch { throw Failure.malformed }
+        guard !lines.isEmpty else { throw Failure.missing }
+        return lines
+    }
+
+    private func waitForLookup() async throws {
         if let nextLookup, clock.now < nextLookup {
             guard clock.now.duration(to: nextLookup) <= .seconds(1) else { throw Failure.limited }
             try await clock.sleep(until: nextLookup)
         }
         try Task.checkCancellation()
         nextLookup = clock.now.advanced(by: .seconds(1))
-        let data = try await fetch(request, missing: .missing)
-        try Task.checkCancellation()
-        let lines: [TimedLine]
-        do { lines = try song.lyrics(from: data) }
-        catch { throw Failure.malformed }
-        guard !lines.isEmpty else { throw Failure.missing }
-        return lines
     }
 
     func coverData(_ url: URL) async throws -> Data {

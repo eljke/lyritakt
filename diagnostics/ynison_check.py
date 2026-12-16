@@ -35,7 +35,8 @@ class ReadOnlyProbe(YnisonClient):
 
 def summarize(state, track_aliases, device_aliases):
     device = get_active_device(state)
-    playable = get_current_playable(state) if device else None
+    queued = get_current_playable(state)
+    playable = queued if device else None
     ios_devices = [item for item in state.devices if item.info.type == DeviceType.IOS]
     online_ios = sum(not item.is_offline for item in ios_devices)
     status = state.player_state.status
@@ -48,6 +49,9 @@ def summarize(state, track_aliases, device_aliases):
     return (
         f"track={track_alias} | device={device_alias} | "
         f"type={device.info.type.name if device else '-'} | ios={len(ios_devices)}/{online_ios} | "
+        f"devices={len(state.devices)} | active_id={bool(state.active_device_id_optional)} | "
+        f"queue={len(state.player_state.player_queue.playable_list)} | queued_item={queued is not None} | "
+        f"duration_known={status.duration_ms > 0} | "
         f"position_ms={get_current_progress_ms(status) if playable and status.duration_ms > 0 else '-'} | "
         f"paused={status.paused if playable and status.duration_ms > 0 else '-'}"
     )

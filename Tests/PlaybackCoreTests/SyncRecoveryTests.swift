@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import PlaybackCore
 
@@ -11,6 +12,18 @@ final class SyncRecoveryTests: XCTestCase {
         XCTAssertEqual(policy.nextDelay(jitter: 0.5), .milliseconds(2500))
         policy.reset()
         XCTAssertEqual(policy.nextDelay(jitter: .nan), .seconds(2))
+    }
+
+    func testServerWindowSurvivesEarlierRetryAndExpiry() {
+        let now = Date(timeIntervalSince1970: 1000)
+        let deadline = YnisonRetryWindow.deadline(now: now, current: nil, delay: 7200)
+        XCTAssertEqual(YnisonRetryWindow.remaining(until: deadline, now: now.addingTimeInterval(30)), 7170)
+        XCTAssertEqual(YnisonRetryWindow.deadline(now: now.addingTimeInterval(30), current: deadline, delay: 5), deadline)
+        XCTAssertEqual(YnisonRetryWindow.remaining(until: deadline, now: deadline), 0)
+        XCTAssertEqual(YnisonRetryWindow.serverDelay(goAway: 7200, ladder: [1000], isLimited: false, code: 500140000), 60)
+        XCTAssertEqual(YnisonRetryWindow.serverDelay(goAway: 45, ladder: [1000], isLimited: false, code: 500140000), 45)
+        XCTAssertEqual(YnisonRetryWindow.serverDelay(goAway: 0, ladder: [1000, 5000, 30000], isLimited: false, code: 500140000), 300)
+        XCTAssertEqual(YnisonRetryWindow.serverDelay(goAway: 0, ladder: [], isLimited: false, code: 500140000), 300)
     }
 
     func testFailureCounters() {

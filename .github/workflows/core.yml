@@ -8,6 +8,9 @@ on:
       - Package.swift
 permissions:
   contents: read
+concurrency:
+  group: lyritakt-core-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     runs-on: macos-15

@@ -19,6 +19,10 @@ class DeviceDiagnosticsTests(unittest.TestCase):
 
         self.assertIn("ios=1/0", report)
         self.assertIn("track=-", report)
+        self.assertIn("active_id=False", report)
+        self.assertIn("queue=1", report)
+        self.assertIn("queued_item=True", report)
+        self.assertIn("duration_known=True", report)
         self.assertNotIn("iphone-fixture", report)
 
 

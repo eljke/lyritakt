@@ -13,6 +13,87 @@ final class YnisonTests: XCTestCase {
         let device = try XCTUnwrap(full["device"] as? [String: Any])
         let capabilities = try XCTUnwrap(device["capabilities"] as? [String: Any])
         XCTAssertEqual(capabilities["canBePlayer"] as? Bool, false)
+        XCTAssertEqual(capabilities["canBeRemoteController"] as? Bool, true)
+        XCTAssertNotNil(device["volumeInfo"] as? [String: Any])
+    }
+
+    func testMobileObserverIdentityMatchesHandshakeAndRegistration() throws {
+        for profile in [YnisonWire.ObserverProfile.mobile, .web] {
+            let redirect = try YnisonWire.redirect(from: redirectData(host: "node.music.yandex.ru"))
+            for destination in [nil, redirect] {
+                let request = try YnisonWire.socketRequest(token: "synthetic-token", deviceID: "observer",
+                                                           redirect: destination, profile: profile)
+                let header = try XCTUnwrap(request.value(forHTTPHeaderField: "Sec-WebSocket-Protocol"))
+                let encoded = try XCTUnwrap(header.components(separatedBy: ", ").last?.removingPercentEncoding)
+                let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [String: String])
+                let detail = try XCTUnwrap(envelope["Ynison-Device-Info"])
+                let identity = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: String])
+                XCTAssertEqual(identity["type"], profile == .mobile ? "2" : "1")
+                XCTAssertEqual(identity["app_name"], profile == .mobile ? "ru.yandex.music" : "yandex-music")
+                XCTAssertEqual(envelope["Ynison-Device-Id"], "observer")
+            }
+            let body = try YnisonWire.registration(deviceID: "observer", profile: profile)
+            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+            let full = try XCTUnwrap(root["updateFullState"] as? [String: Any])
+            let device = try XCTUnwrap(full["device"] as? [String: Any])
+            let info = try XCTUnwrap(device["info"] as? [String: Any])
+            XCTAssertEqual(info["type"] as? String, profile == .mobile ? "ANDROID" : "WEB")
+            XCTAssertEqual(info["appName"] as? String, profile == .mobile ? "ru.yandex.music" : "yandex-music")
+            XCTAssertEqual(info["appVersion"] as? String, profile == .mobile ? "2026.11.1" : nil)
+            XCTAssertEqual(full["isCurrentlyActive"] as? Bool, false)
+            let capabilities = try XCTUnwrap(device["capabilities"] as? [String: Any])
+            XCTAssertEqual(capabilities["canBePlayer"] as? Bool, false)
+        }
+    }
+
+    func testSolePhoneCanBeResolvedWhenServerOmitsActiveIDAndFrameTimestamp() throws {
+        let data = Data("""
+        {
+          "devices":[{"info":{"device_id":"phone","type":"IOS"}},
+                     {"info":{"device_id":"observer","type":"ANDROID"},"capabilities":{"can_be_player":false}}],
+          "player_state":{
+            "status":{"duration_ms":"90000","progress_ms":"3000",
+                      "version":{"timestamp_ms":"1700000001000"}},
+            "player_queue":{"playable_list":[{"playable_id":"11","playable_type":"TRACK"}]}
+          }
+        }
+        """.utf8)
+        let time = ContinuousClock().now
+        let now = 1_700_000_005_000
+        let state = try YnisonWire.state(from: data, observedAt: time, receivedAtMS: now)
+        XCTAssertEqual(state.playbackPhoneID(preferred: nil, nowMS: now), "phone")
+        XCTAssertNil(state.playbackPhoneID(preferred: "other", nowMS: now))
+        XCTAssertFalse(try XCTUnwrap(state.anchor).isPaused)
+        XCTAssertEqual(state.anchor?.position(at: time.advanced(by: .seconds(2))), 9000)
+        XCTAssertFalse(state.isObserverEcho(deviceID: "observer"))
+    }
+
+    func testObserverRegistrationCannotBeMistakenForPlayback() throws {
+        let echo = try statusFixture(author: "observer", active: "phone")
+        XCTAssertTrue(echo.isObserverEcho(deviceID: "observer"))
+        let actual = try statusFixture(author: "phone", active: "phone")
+        XCTAssertFalse(actual.isObserverEcho(deviceID: "observer"))
+    }
+
+    func testControllerAuthorshipDoesNotOverrideKnownIOSQueue() throws {
+        let data = Data("""
+        {
+          "timestamp_ms":"1700000005000",
+          "devices":[{"info":{"device_id":"phone","type":"IOS"}},
+                     {"info":{"device_id":"remote","type":"WEB"},"capabilities":{"can_be_player":false}}],
+          "player_state":{
+            "status":{"duration_ms":"90000","progress_ms":"3000","paused":true,
+                      "version":{"device_id":"remote","timestamp_ms":"1700000001000"}},
+            "player_queue":{"version":{"device_id":"phone","timestamp_ms":"1700000001000"},
+                            "playable_list":[{"playable_id":"11","playable_type":"TRACK"}]}
+          }
+        }
+        """.utf8)
+        let time = ContinuousClock().now
+        let state = try YnisonWire.state(from: data, observedAt: time)
+        XCTAssertEqual(state.playbackPhoneID(preferred: nil, nowMS: 1_700_000_005_000), "phone")
+        XCTAssertTrue(try XCTUnwrap(state.anchor).isPaused)
+        XCTAssertEqual(state.anchor?.position(at: time.advanced(by: .seconds(2))), 3000)
     }
 
     func testRedirectRejectsOtherOriginsAndInjectsTicketOnlyIntoApprovedHost() throws {
@@ -43,7 +124,7 @@ final class YnisonTests: XCTestCase {
 
     func testProductionRedirectAndStateUseSnakeCase() throws {
         let redirect = try YnisonWire.redirect(from: Data(
-            #"{"host":"node.music.yandex.ru","redirect_ticket":"fixture","session_id":"123"}"#.utf8
+            #"{ "host":"node.music.yandex.ru","redirect_ticket":"fixture","session_id":"123"}"#.utf8
         ))
         let request = try YnisonWire.socketRequest(token: "synthetic-token", deviceID: "observer", redirect: redirect)
         XCTAssertEqual(request.url?.host, "node.music.yandex.ru")
@@ -90,13 +171,195 @@ final class YnisonTests: XCTestCase {
         XCTAssertNil(state.phoneID(preferred: "missing"))
     }
 
-    func testMissingProgressIsUnknownButExplicitZeroIsValid() throws {
+    func testOmittedProtoProgressDefaultsToZero() throws {
         let frame = String(decoding: fixture(), as: UTF8.self)
         let missing = frame.replacingOccurrences(of: #""progressMs":"3000","#, with: "")
         let zero = frame.replacingOccurrences(of: #""progressMs":"3000""#, with: #""progressMs":"0""#)
         let now = ContinuousClock().now
-        XCTAssertNil(try YnisonWire.state(from: Data(missing.utf8), observedAt: now).anchor)
+        XCTAssertEqual(try YnisonWire.state(from: Data(missing.utf8), observedAt: now).anchor?.positionMS, 4000)
         XCTAssertEqual(try YnisonWire.state(from: Data(zero.utf8), observedAt: now).anchor?.positionMS, 4000)
+    }
+
+    func testActivePhoneIsSelectedAmongMultipleIOSDevices() throws {
+        let data = String(decoding: fixture(extraDevices: #", {"info":{"deviceId":"tablet","type":"IOS"}}"#), as: UTF8.self)
+            .replacingOccurrences(of: #""activeDeviceIdOptional":"head-unit""#, with: #""activeDeviceIdOptional":"phone""#)
+        let state = try YnisonWire.state(from: Data(data.utf8), observedAt: ContinuousClock().now)
+        XCTAssertEqual(state.phoneID(preferred: nil), "phone")
+        XCTAssertEqual(state.phoneID(preferred: "tablet"), "tablet")
+        XCTAssertTrue(state.activeDeviceKnown)
+    }
+
+    func testKeepAliveParametersAndBounds() throws {
+        let valid = Data(#"{"host":"node.music.yandex.ru","redirect_ticket":"fixture","session_id":"123","keep_alive_params":{"keep_alive_time_seconds":15,"keep_alive_timeout_seconds":8}}"#.utf8)
+        let redirect = try YnisonWire.redirect(from: valid)
+        XCTAssertEqual(redirect.keepAliveSeconds, 15)
+        XCTAssertEqual(redirect.keepAliveTimeoutSeconds, 8)
+        let invalid = Data(#"{"host":"node.music.yandex.ru","redirectTicket":"fixture","sessionId":"123","keepAliveParams":{"keepAliveTimeSeconds":-1,"keepAliveTimeoutSeconds":99999}}"#.utf8)
+        let fallback = try YnisonWire.redirect(from: invalid)
+        XCTAssertEqual(fallback.keepAliveSeconds, 20)
+        XCTAssertEqual(fallback.keepAliveTimeoutSeconds, 20)
+    }
+
+    func testNoActiveDeviceDoesNotEraseQueueEvidence() throws {
+        let frame = String(decoding: fixture(), as: UTF8.self)
+            .replacingOccurrences(of: #""activeDeviceIdOptional":"head-unit","#, with: "")
+        let state = try YnisonWire.state(from: Data(frame.utf8), observedAt: ContinuousClock().now)
+        XCTAssertNil(state.activeID)
+        XCTAssertFalse(state.activeDeviceKnown)
+        XCTAssertEqual(state.queueItemCount, 1)
+        XCTAssertTrue(state.hasStatus)
+        XCTAssertNotNil(state.track)
+        XCTAssertNotNil(state.anchor)
+    }
+
+    func testOfflinePhoneCanBeResolvedFromFreshStatusWithoutActiveID() throws {
+        let state = try statusFixture()
+        XCTAssertEqual(state.statusSource, "iOS")
+        XCTAssertEqual(state.statusAgeMS, 4_000)
+        XCTAssertEqual(state.playbackPhoneID(preferred: nil, nowMS: 1_700_000_005_000), "phone")
+        XCTAssertEqual(state.playbackPhoneID(preferred: "phone", nowMS: 1_700_000_005_000), "phone")
+        XCTAssertNil(state.playbackPhoneID(preferred: "other", nowMS: 1_700_000_005_000))
+        XCTAssertNil(state.playbackPhoneID(preferred: nil, nowMS: 1_700_001_005_000))
+    }
+
+    func testFallbackRejectsOtherAuthorStaleTrackAndExplicitOtherActiveDevice() throws {
+        let now = 1_700_000_005_000
+        XCTAssertNil(try statusFixture(author: "head-unit").playbackPhoneID(preferred: nil, nowMS: now))
+        XCTAssertNil(try statusFixture(author: "unknown").playbackPhoneID(preferred: nil, nowMS: now))
+        XCTAssertNil(try statusFixture(updated: 1_699_999_800_000).playbackPhoneID(preferred: nil, nowMS: now))
+        XCTAssertNil(try statusFixture(active: "head-unit").playbackPhoneID(preferred: nil, nowMS: now))
+        XCTAssertEqual(try statusFixture(active: "phone").playbackPhoneID(preferred: nil, nowMS: now), "phone")
+    }
+
+    private func statusFixture(author: String = "phone", updated: Int = 1_700_000_001_000,
+                               active: String = "") throws -> YnisonWire.State {
+        let data = String(decoding: fixture(), as: UTF8.self)
+            .replacingOccurrences(of: #""activeDeviceIdOptional":"head-unit""#, with: #""activeDeviceIdOptional":"\#(active)""#)
+            .replacingOccurrences(of: #"{"info":{"deviceId":"phone","type":"IOS"}}"#, with: #"{"info":{"deviceId":"phone","type":"IOS"},"isOffline":true}"#)
+            .replacingOccurrences(of: #""version":{"timestampMs":"1700000001000"}"#,
+                                  with: #""version":{"timestampMs":"\#(updated)","deviceId":"\#(author)"}"#)
+        return try YnisonWire.state(from: Data(data.utf8), observedAt: ContinuousClock().now)
+    }
+
+    func testAnyDeviceModeAcceptsQueueWithoutActiveDevice() throws {
+        let frame = String(decoding: fixture(), as: UTF8.self)
+            .replacingOccurrences(of: #""activeDeviceIdOptional":"head-unit","#, with: "")
+        let state = try YnisonWire.state(from: Data(frame.utf8), observedAt: ContinuousClock().now)
+        let now = 1_700_000_005_000
+        XCTAssertNil(state.playbackSourceID(preferred: nil, nowMS: now))
+        XCTAssertEqual(state.playbackSourceID(preferred: "phone", nowMS: now, anyDevice: true), "ynison-account")
+        let android = try statusFixture(author: "head-unit", active: "head-unit")
+        XCTAssertNil(android.playbackSourceID(preferred: nil, nowMS: now))
+        XCTAssertEqual(android.playbackSourceID(preferred: nil, nowMS: now, anyDevice: true), "ynison-account")
+    }
+
+    func testAnyDeviceModeStillNeedsValidTrackAndPosition() throws {
+        let state = try YnisonWire.state(from: Data(#"{"devices":[],"playerState":{"status":{"paused":true}}}"#.utf8),
+                                         observedAt: ContinuousClock().now)
+        XCTAssertNil(state.playbackSourceID(preferred: nil, nowMS: 1_700_000_005_000, anyDevice: true))
+    }
+
+    func testPassivePauseResumeSequenceWithIdenticalRawPauseFlag() throws {
+        let start = ContinuousClock().now
+        var tracker = YnisonWire.AccountPlaybackTracker()
+        let first = try pausedAccountFrame(position: 1000, version: 1000, at: start)
+        XCTAssertEqual(tracker.resolve(first)?.isPaused, true)
+        XCTAssertEqual(tracker.confidence, .unknown)
+        let resumeTime = start.advanced(by: .seconds(2))
+        let resumed = try pausedAccountFrame(position: 1000, version: 3000, at: resumeTime)
+        XCTAssertEqual(tracker.resolve(resumed)?.isPaused, false)
+        XCTAssertEqual(tracker.confidence, .inferred)
+        let duplicate = try pausedAccountFrame(position: 1000, version: 3000, at: resumeTime.advanced(by: .seconds(1)))
+        XCTAssertEqual(tracker.resolve(duplicate)?.positionMS, 2000)
+        let paused = try pausedAccountFrame(position: 5000, version: 7000, at: start.advanced(by: .seconds(6)))
+        XCTAssertEqual(tracker.resolve(paused)?.isPaused, true)
+        XCTAssertEqual(tracker.confidence, .inferred)
+    }
+
+    func testPartialFramesPreserveQueueAndStatusAndClearDisconnectOwnership() throws {
+        var accumulator = YnisonWire.StateAccumulator()
+        let start = ContinuousClock().now
+        func ingest(_ json: String, at time: ContinuousClock.Instant) throws -> YnisonWire.State {
+            try XCTUnwrap(accumulator.ingest(Data(json.utf8), observerID: "observer", observedAt: time))
+        }
+        let initial = try ingest(String(decoding: fixture(), as: UTF8.self), at: start)
+        XCTAssertNotNil(initial.track)
+        let updated = try ingest(#"{"player_state":{"status":{"duration_ms":90000,"progress_ms":7000,"paused":true,"version":{"device_id":"head-unit","timestamp_ms":1700000006000}}}}"#, at: start.advanced(by: .seconds(1)))
+        XCTAssertEqual(updated.track?.id, initial.track?.id)
+        XCTAssertEqual(updated.activeID, initial.activeID)
+        XCTAssertEqual(updated.anchor?.isPaused, true)
+        let echo = try ingest(#"{"playerState":{"status":{"paused":true,"version":{"deviceId":"observer"}}}}"#, at: start.advanced(by: .seconds(2)))
+        XCTAssertEqual(echo.anchor?.positionMS, 7000)
+        let devices = try ingest(#"{"devices":[]}"#, at: start.advanced(by: .seconds(3)))
+        XCTAssertEqual(devices.track?.id, initial.track?.id)
+        XCTAssertEqual(devices.anchor?.positionMS, 7000)
+        let disconnect = try ingest(#"{"player_state":{"status":{"duration_ms":90000,"progress_ms":8000,"paused":true,"version":{"device_id":"server-paused-on-active-device-disconnecting"}}}}"#, at: start.advanced(by: .seconds(4)))
+        XCTAssertNil(disconnect.activeID)
+        XCTAssertTrue(disconnect.isServerDisconnect)
+    }
+
+    func testJournalUsesAliasesAndBoundedHistory() throws {
+        var journal = YnisonJournal()
+        let state = try statusFixture(author: "private-author")
+        journal.record(state, chosenID: "private-device", effective: state.anchor, confidence: .unknown)
+        let exported = journal.export(version: "test", os: "test")
+        XCTAssertFalse(exported.contains("private-author"))
+        XCTAssertFalse(exported.contains("private-device"))
+        XCTAssertFalse(exported.contains("Fixture"))
+        XCTAssertTrue(exported.contains("rawPos="))
+        for _ in 0..<1300 { journal.event("marker") }
+        XCTAssertEqual(journal.count, 1200)
+    }
+
+    func testServerBackoffAndNumericCodes() throws {
+        let data = Data(#"{"error":{"http_code":503,"grpc_code":14,"details":{},"extra_headers":{"ynison-error-code":"300100001","ynison-go-away-for-seconds":"12"}}}"#.utf8)
+        XCTAssertThrowsError(try YnisonWire.state(from: data, observedAt: ContinuousClock().now)) {
+            let error = $0 as? YnisonServerRejection
+            XCTAssertEqual(error?.code, 300100001)
+            XCTAssertEqual(error?.failure, .throttled(12))
+        }
+    }
+
+    func testAccountTrackerDoesNotInventMotionForStaticFramesOrSeeks() throws {
+        let start = ContinuousClock().now
+        var tracker = YnisonWire.AccountPlaybackTracker()
+        XCTAssertEqual(tracker.resolve(try pausedAccountFrame(position: 1000, version: 1, at: start))?.isPaused, true)
+        XCTAssertEqual(tracker.resolve(try pausedAccountFrame(position: 1000, version: 1, at: start.advanced(by: .seconds(2))))?.isPaused, true)
+        XCTAssertEqual(tracker.resolve(try pausedAccountFrame(position: 25000, version: 2, at: start.advanced(by: .seconds(3))))?.isPaused, true)
+        XCTAssertEqual(tracker.resolve(try pausedAccountFrame(position: 26000, version: 3, at: start.advanced(by: .seconds(4)), track: "12"))?.isPaused, true)
+        tracker.reset()
+        XCTAssertEqual(tracker.resolve(try pausedAccountFrame(position: 27000, version: 4, at: start.advanced(by: .seconds(5)), track: "12"))?.isPaused, true)
+    }
+
+    private func pausedAccountFrame(position: Int, version: Int, at time: ContinuousClock.Instant,
+                                    track: String = "11") throws -> YnisonWire.State {
+        let data = Data("""
+        {
+          "devices":[],
+          "player_state":{
+            "status":{"duration_ms":90000,"progress_ms":\(position),"paused":true,
+                      "version":{"timestamp_ms":\(version)}},
+            "player_queue":{"playable_list":[{"playable_id":"\(track)","playable_type":"TRACK"}]}
+          }
+        }
+        """.utf8)
+        return try YnisonWire.state(from: data, observedAt: time)
+    }
+
+    func testRecentIOSQueueCanIdentifyMissingStatusAuthor() throws {
+        let data = String(decoding: fixture(), as: UTF8.self)
+            .replacingOccurrences(of: #""activeDeviceIdOptional":"head-unit","#, with: "")
+            .replacingOccurrences(of: #""playerQueue":{"playableList""#,
+                                  with: #""playerQueue":{"version":{"deviceId":"phone","timestampMs":"1700000001000"},"playableList""#)
+        let state = try YnisonWire.state(from: Data(data.utf8), observedAt: ContinuousClock().now)
+        let now = 1_700_000_005_000
+        XCTAssertEqual(state.queueSource, "iOS")
+        XCTAssertEqual(state.playbackPhoneID(preferred: nil, nowMS: now), "phone")
+        XCTAssertEqual(state.phoneRejectionReason(preferred: nil, nowMS: now), "нет")
+        let conflicting = data.replacingOccurrences(of: #""version":{"timestampMs":"1700000001000"}"#,
+                                                      with: #""version":{"deviceId":"head-unit","timestampMs":"1700000001000"}"#)
+        let other = try YnisonWire.state(from: Data(conflicting.utf8), observedAt: ContinuousClock().now)
+        XCTAssertNil(other.playbackPhoneID(preferred: nil, nowMS: now))
     }
 
     func testPauseAndStalePositionStayStill() {
@@ -131,6 +394,18 @@ final class YnisonTests: XCTestCase {
                 XCTAssertEqual($0 as? YnisonFailure, expectation)
             }
         }
+    }
+
+    func testGoAwayDurationAndCodesArePreserved() throws {
+        let json = #"{ "error":{"http_code":503,"grpc_code":14,"details":{"ynison-error-code":"500140000"},"extra_headers":{"ynison-go-away-for-seconds":"7200","ynison-backoff-millis":"0:1000:5000"}}}"#
+        XCTAssertThrowsError(try YnisonWire.state(from: Data(json.utf8), observedAt: ContinuousClock().now)) {
+            let rejection = $0 as? YnisonServerRejection
+            XCTAssertEqual(rejection?.code, 500140000)
+            XCTAssertEqual(rejection?.goAwaySeconds, 7200)
+            XCTAssertEqual(rejection?.backoffMillis, [0, 1000, 5000])
+            XCTAssertEqual(rejection?.failure, .throttled(60))
+        }
+        XCTAssertEqual(YnisonDiagnostic.handshake(.state, httpStatus: 503, retryAfter: "17").failure, .throttled(17))
     }
 
     private func redirectData(host: String) throws -> Data {

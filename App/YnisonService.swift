@@ -28,32 +28,73 @@ final class YnisonService {
         session.invalidateAndCancel()
     }
 
-    func observe(token: String, deviceID: String, onState: (YnisonWire.State) throws -> Void) async throws {
-        let redirectRequest = try YnisonWire.socketRequest(token: token, deviceID: deviceID, redirect: nil)
+    func observe(token: String, deviceID: String, profile: YnisonWire.ObserverProfile,
+                 onTrace: (String) -> Void, onState: (YnisonWire.State) throws -> Void) async throws {
+        let redirectRequest = try YnisonWire.socketRequest(token: token, deviceID: deviceID, redirect: nil, profile: profile)
         let redirect = try await withSocket(redirectRequest) { socket in
             try await checked(.redirect, socket) {
                 let data = try await receive(socket, deadline: .seconds(12), timeout: .unavailable)
                 return try YnisonWire.redirect(from: data)
             }
         }
-        let request = try YnisonWire.socketRequest(token: token, deviceID: deviceID, redirect: redirect)
+        onTrace("redirect ok; ping=\(redirect.keepAliveSeconds)s timeout=\(redirect.keepAliveTimeoutSeconds)s")
+        let request = try YnisonWire.socketRequest(token: token, deviceID: deviceID, redirect: redirect, profile: profile)
         try await withSocket(request) { socket in
             try await checked(.registration, socket) {
                 try await withDeadline(socket, after: .seconds(12), timeout: .unavailable) {
-                    try await socket.send(.string(YnisonWire.registration(deviceID: deviceID)))
+                    try await socket.send(.string(YnisonWire.registration(deviceID: deviceID, profile: profile)))
                 }
             }
 
-            var hadState = false
-            while !Task.isCancelled {
-                let frame = try await checked(.state, socket) {
-                    let data = try await receive(socket, deadline: .seconds(hadState ? 35 : 12),
-                                                 timeout: hadState ? .idle : .unavailable)
-                    try Task.checkCancellation()
-                    return try YnisonWire.state(from: data, observedAt: clock.now)
+            onTrace("registration sent; inactive remote controller")
+            // A pong proves transport liveness, not freshness of playback state.
+            let heartbeat = Task { [weak self] in
+                guard let self else { return }
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(for: .seconds(redirect.keepAliveSeconds))
+                        try await self.withDeadline(socket, after: .seconds(redirect.keepAliveTimeoutSeconds),
+                                                    timeout: .unavailable) {
+                            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                                socket.sendPing { error in
+                                    if let error {
+                                        continuation.resume(throwing: error)
+                                    } else {
+                                        continuation.resume(returning: ())
+                                    }
+                                }
+                            }
+                        }
+                    } catch {
+                        if !Task.isCancelled { socket.cancel(with: .goingAway, reason: nil) }
+                        return
+                    }
                 }
-                try onState(frame)
-                hadState = true
+            }
+            defer { heartbeat.cancel() }
+
+            var hadState = false
+            var accumulator = YnisonWire.StateAccumulator()
+            while !Task.isCancelled {
+                do {
+                    let frame = try await checked(.state, socket) {
+                        let data = try await receive(socket, deadline: .seconds(hadState ? 120 : 12),
+                                                     timeout: hadState ? .idle : .unavailable)
+                        try Task.checkCancellation()
+                        let state = try accumulator.ingest(data, observerID: deviceID, observedAt: clock.now,
+                                                           receivedAtMS: Int(Date().timeIntervalSince1970 * 1000))
+                        onTrace("frame " + accumulator.frameKind)
+                        return state
+                    }
+                    guard let frame else { continue }
+                    try onState(frame)
+                    hadState = true
+                } catch let diagnostic as YnisonDiagnostic where hadState && diagnostic.failure == .idle {
+                    onTrace("idle snapshot refresh")
+                    // Event-driven players may be silent. Limit refresh churn;
+                    // a quiet socket does not establish playback freshness.
+                    return
+                }
             }
         }
     }
@@ -83,6 +124,11 @@ final class YnisonService {
             if let response = socket.response as? HTTPURLResponse, response.statusCode != 101 {
                 throw YnisonDiagnostic.handshake(stage, httpStatus: response.statusCode,
                                                  retryAfter: response.value(forHTTPHeaderField: "Retry-After"))
+            }
+            if let rejection = error as? YnisonServerRejection {
+                throw YnisonDiagnostic(stage: stage, reason: .serverCodes(http: rejection.http, grpc: rejection.grpc,
+                                                                         code: rejection.code, goAway: rejection.goAwaySeconds,
+                                                                         backoffMillis: rejection.backoffMillis), failure: rejection.failure)
             }
             if let failure = error as? YnisonFailure {
                 let reason: YnisonDiagnostic.Reason
