@@ -10,6 +10,16 @@ public enum YnisonWire {
     public static let redirectPath = "/redirector.YnisonRedirectService/GetRedirectToYnison"
     public static let statePath = "/ynison_state.YnisonStateService/PutYnisonState"
 
+    // The mobile-compatible profile is required for richer account state.
+    // Both profiles still register a remote-only, inactive companion.
+    public enum ObserverProfile: Sendable {
+        case mobile, web
+        var type: String { self == .mobile ? "ANDROID" : "WEB" }
+        var headerType: String { self == .mobile ? "2" : "1" }
+        var appName: String { self == .mobile ? "ru.yandex.music" : "yandex-music" }
+        var appVersion: String? { self == .mobile ? "2026.11.1" : nil }
+    }
+
     public struct Redirect {
         public let host: String
         let ticket: String
@@ -23,6 +33,7 @@ public enum YnisonWire {
         public let title: String
         public let isIOS: Bool
         public let isOnline: Bool
+        public let canBePlayer: Bool?
     }
 
     public struct Track: Equatable {
@@ -67,22 +78,31 @@ public enum YnisonWire {
             return frameTimestampMS - statusTimestampMS
         }
 
+        public func isObserverEcho(deviceID: String) -> Bool {
+            activeID == deviceID || statusDeviceID == deviceID || queueDeviceID == deviceID
+        }
+
         // The status author is weaker evidence than an explicit active device.
         // Never use it to override a different active device or an explicit selection.
         public func playbackPhoneID(preferred: String?, nowMS: Int) -> String? {
             if let activeID {
                 guard preferred == nil || preferred == activeID,
-                      devices.contains(where: { $0.id == activeID && $0.isIOS }) else { return nil }
+                      devices.contains(where: { $0.id == activeID && $0.isIOS && $0.canBePlayer != false }) else { return nil }
                 return activeID
             }
-            // A recent queue authored by iOS may identify the player when the
-            // status does not identify an author. Never override a conflicting author.
-            let queueCandidate = queueAgeMS.map { $0 <= 90_000 } == true ? queueDeviceID : nil
-            guard let source = statusDeviceID ?? queueCandidate, preferred == nil || preferred == source,
-                  devices.contains(where: { $0.id == source && $0.isIOS }),
-                  track != nil, let anchor, let age = statusAgeMS,
+            guard track != nil, let anchor, let age = statusAgeMS,
                   let frame = frameTimestampMS, nowMS > 0, frame > 0,
                   abs(Double(nowMS) - Double(frame)) <= 120_000 else { return nil }
+            let queueCandidate = queueAgeMS.map { $0 <= max(90_000, anchor.durationMS) } == true ? queueDeviceID : nil
+            // A remote-only controller can author status updates without playing audio.
+            // Otherwise a conflicting author must not be relabelled as an iPhone.
+            let statusIsController = devices.contains { $0.id == statusDeviceID && $0.canBePlayer == false }
+            let onlinePlayers = devices.filter { $0.isOnline && $0.canBePlayer != false }
+            let solePhone = onlinePlayers.count == 1 && onlinePlayers.first?.isIOS == true
+                ? onlinePlayers.first?.id : nil
+            let source = (statusIsController ? nil : statusDeviceID) ?? queueCandidate ?? solePhone
+            guard let source, preferred == nil || preferred == source,
+                  devices.contains(where: { $0.id == source && $0.isIOS && $0.canBePlayer != false }) else { return nil }
             if anchor.isPaused {
                 guard age <= 90_000 else { return nil }
             } else {
@@ -125,7 +145,7 @@ public enum YnisonWire {
         }
 
         public func phoneID(preferred: String?) -> String? {
-            let phones = devices.filter { $0.isIOS && $0.isOnline }.map(\.id)
+            let phones = devices.filter { $0.isIOS && $0.isOnline && $0.canBePlayer != false }.map(\.id)
             if let preferred { return phones.contains(preferred) ? preferred : nil }
             if let activeID, phones.contains(activeID) { return activeID }
             return phones.count == 1 ? phones.first : nil
@@ -169,7 +189,8 @@ public enum YnisonWire {
             let advance = Double(anchor.positionMS - old.positionMS)
             let expected = elapsedMS * anchor.speed
 
-            if elapsedMS >= 750, elapsedMS <= 45_000, advance >= 500,
+            if prior.statusTimestampMS != state.statusTimestampMS,
+               elapsedMS >= 750, elapsedMS <= 45_000, advance >= 500,
                abs(advance - expected) <= max(350, expected * 0.25) {
                 let corrected = PlaybackAnchor(positionMS: anchor.positionMS, durationMS: anchor.durationMS,
                                                isPaused: false, speed: anchor.speed, observedAt: anchor.observedAt)
@@ -218,13 +239,13 @@ public enum YnisonWire {
         return (8...4096).contains(token.utf8.count) && token.unicodeScalars.allSatisfy(allowed.contains)
     }
 
-    public static func socketRequest(token: String, deviceID: String, redirect: Redirect?) throws -> URLRequest {
+    public static func socketRequest(token: String, deviceID: String, redirect: Redirect?,
+                                     profile: ObserverProfile = .mobile) throws -> URLRequest {
         guard validToken(token) else { throw YnisonFailure.unauthorized }
         let host = redirect?.host ?? redirectHost
         let path = redirect == nil ? redirectPath : statePath
         guard let url = URL(string: "wss://\(host)\(path)") else { throw YnisonFailure.invalidResponse }
-        let name = "Lyrics Companion"
-        let detail = try json(["app_name": name, "type": "1"])
+        let detail = try json(["app_name": profile.appName, "type": profile.headerType])
         var info = ["Ynison-Device-Id": deviceID, "Ynison-Device-Info": detail]
         if let redirect {
             info["Ynison-Redirect-Ticket"] = redirect.ticket
@@ -241,8 +262,11 @@ public enum YnisonWire {
         return request
     }
 
-    public static func registration(deviceID: String) throws -> String {
-        try json([
+    public static func registration(deviceID: String, profile: ObserverProfile = .mobile) throws -> String {
+        var info = ["deviceId": deviceID, "type": profile.type, "title": "LyriTakt",
+                    "appName": profile.appName]
+        if let version = profile.appVersion { info["appVersion"] = version }
+        return try json([
             "rid": UUID().uuidString.lowercased(),
             "playerActionTimestampMs": "0",
             "activityInterceptionType": "DO_NOT_INTERCEPT_BY_DEFAULT",
@@ -258,13 +282,14 @@ public enum YnisonWire {
                 "device": [
                     "capabilities": ["canBePlayer": false, "canBeRemoteController": true],
                     "volumeInfo": [String: Any](),
-                    "info": ["deviceId": deviceID, "type": "WEB", "title": "Lyrics Companion", "appName": "Lyrics Companion"]
+                    "info": info
                 ]
             ]
         ])
     }
 
-    public static func state(from data: Data, observedAt: ContinuousClock.Instant) throws -> State {
+    public static func state(from data: Data, observedAt: ContinuousClock.Instant,
+                             receivedAtMS: Int? = nil) throws -> State {
         let object = try checkedObject(data)
         guard object.keys.contains("devices") || object.wire("playerState", "player_state") != nil
                 || object.wire("activeDeviceIdOptional", "active_device_id_optional") != nil else { throw YnisonFailure.invalidResponse }
@@ -274,7 +299,11 @@ public enum YnisonWire {
             guard let info = row["info"] as? [String: Any], let id = info.wire("deviceId", "device_id") as? String,
                   !id.isEmpty, uniqueIDs.insert(id).inserted else { return nil }
             let isIOS = info["type"] as? String == "IOS" || integer(info["type"]) == 3
-            return Device(id: id, title: info["title"] as? String ?? "", isIOS: isIOS, isOnline: row.wire("isOffline", "is_offline") as? Bool != true)
+            let capabilities = row["capabilities"] as? [String: Any]
+            let canPlay = capabilities?.wire("canBePlayer", "can_be_player") as? Bool
+            return Device(id: id, title: info["title"] as? String ?? "", isIOS: isIOS,
+                          isOnline: row.wire("isOffline", "is_offline") as? Bool != true,
+                          canBePlayer: canPlay)
         }
         let reportedActiveID = object.wire("activeDeviceIdOptional", "active_device_id_optional") as? String
         let activeID = reportedActiveID.flatMap { $0.isEmpty ? nil : $0 }
@@ -287,7 +316,8 @@ public enum YnisonWire {
         let track = list.indices.contains(index) ? parseTrack(list[index]) : nil
         let status = player?["status"] as? [String: Any]
         let version = status?["version"] as? [String: Any]
-        let frameMS = integer(object.wire("timestampMs", "timestamp_ms"))
+        let reportedFrameMS = integer(object.wire("timestampMs", "timestamp_ms"))
+        let frameMS = reportedFrameMS.flatMap { $0 > 0 ? $0 : nil } ?? receivedAtMS
         let sourceID = (version?.wire("deviceId", "device_id") as? String).flatMap { $0.isEmpty ? nil : $0 }
         let statusMS = integer(version?.wire("timestampMs", "timestamp_ms"))
         let queueVersion = queue?["version"] as? [String: Any]

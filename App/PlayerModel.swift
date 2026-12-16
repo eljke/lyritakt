@@ -125,7 +125,15 @@ final class PlayerModel {
 
     let clock = ContinuousClock()
     private let service = YnisonService()
-    private let registrationID = UUID().uuidString.lowercased()
+    private let registrationID: String = {
+        let key = "ynison.observerID.mobile.v1"
+        if let saved = UserDefaults.standard.string(forKey: key), UUID(uuidString: saved) != nil {
+            return saved
+        }
+        let id = UUID().uuidString.lowercased()
+        UserDefaults.standard.set(id, forKey: key)
+        return id
+    }()
     private let demoLines = (try? LRC.parse(PlayerModel.demoLyrics)) ?? []
     private let library = LyricsLibrary(directory: URL.applicationSupportDirectory.appendingPathComponent("LocalLyrics"))
     private var importedText = ""
@@ -480,8 +488,8 @@ final class PlayerModel {
     }
 
     private func apply(_ state: YnisonWire.State) {
-        lastYnisonStateSummary = "Устройства: \(state.devices.count) · активное: \(state.activeID == nil ? "нет" : (state.activeDeviceKnown ? "есть" : "не в списке")) · очередь: \(state.queueItemCount) · трек: \(state.track == nil ? "нет" : "есть") · позиция: \(state.anchor == nil ? "нет" : "есть")"
-        let phones = state.devices.filter(\.isIOS)
+        lastYnisonStateSummary = "Профиль: mobile · Устройства: \(state.devices.count) · активное: \(state.activeID == nil ? "нет" : (state.activeDeviceKnown ? "есть" : "не в списке")) · очередь: \(state.queueItemCount) · трек: \(state.track == nil ? "нет" : "есть") · позиция: \(state.anchor == nil ? "нет" : "есть")"
+        let phones = state.devices.filter { $0.isIOS && $0.canBePlayer != false }
         knownIOSCount = phones.count
         devices = phones.filter(\.isOnline)
         let chosenID = state.playbackSourceID(preferred: preferredPhone.nonEmpty,

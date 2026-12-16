@@ -17,6 +17,85 @@ final class YnisonTests: XCTestCase {
         XCTAssertNotNil(device["volumeInfo"] as? [String: Any])
     }
 
+    func testMobileObserverIdentityMatchesHandshakeAndRegistration() throws {
+        for profile in [YnisonWire.ObserverProfile.mobile, .web] {
+            let redirect = try YnisonWire.redirect(from: redirectData(host: "node.music.yandex.ru"))
+            for destination in [nil, redirect] {
+                let request = try YnisonWire.socketRequest(token: "synthetic-token", deviceID: "observer",
+                                                           redirect: destination, profile: profile)
+                let header = try XCTUnwrap(request.value(forHTTPHeaderField: "Sec-WebSocket-Protocol"))
+                let encoded = try XCTUnwrap(header.components(separatedBy: ", ").last?.removingPercentEncoding)
+                let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [String: String])
+                let detail = try XCTUnwrap(envelope["Ynison-Device-Info"])
+                let identity = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: String])
+                XCTAssertEqual(identity["type"], profile == .mobile ? "2" : "1")
+                XCTAssertEqual(identity["app_name"], profile == .mobile ? "ru.yandex.music" : "yandex-music")
+                XCTAssertEqual(envelope["Ynison-Device-Id"], "observer")
+            }
+            let body = try YnisonWire.registration(deviceID: "observer", profile: profile)
+            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+            let full = try XCTUnwrap(root["updateFullState"] as? [String: Any])
+            let device = try XCTUnwrap(full["device"] as? [String: Any])
+            let info = try XCTUnwrap(device["info"] as? [String: Any])
+            XCTAssertEqual(info["type"] as? String, profile == .mobile ? "ANDROID" : "WEB")
+            XCTAssertEqual(info["appName"] as? String, profile == .mobile ? "ru.yandex.music" : "yandex-music")
+            XCTAssertEqual(info["appVersion"] as? String, profile == .mobile ? "2026.11.1" : nil)
+            XCTAssertEqual(full["isCurrentlyActive"] as? Bool, false)
+            let capabilities = try XCTUnwrap(device["capabilities"] as? [String: Any])
+            XCTAssertEqual(capabilities["canBePlayer"] as? Bool, false)
+        }
+    }
+
+    func testSolePhoneCanBeResolvedWhenServerOmitsActiveIDAndFrameTimestamp() throws {
+        let data = Data("""
+        {
+          "devices":[{"info":{"device_id":"phone","type":"IOS"}},
+                     {"info":{"device_id":"observer","type":"ANDROID"},"capabilities":{"can_be_player":false}}],
+          "player_state":{
+            "status":{"duration_ms":"90000","progress_ms":"3000",
+                      "version":{"timestamp_ms":"1700000001000"}},
+            "player_queue":{"playable_list":[{"playable_id":"11","playable_type":"TRACK"}]}
+          }
+        }
+        """.utf8)
+        let time = ContinuousClock().now
+        let now = 1_700_000_005_000
+        let state = try YnisonWire.state(from: data, observedAt: time, receivedAtMS: now)
+        XCTAssertEqual(state.playbackPhoneID(preferred: nil, nowMS: now), "phone")
+        XCTAssertNil(state.playbackPhoneID(preferred: "other", nowMS: now))
+        XCTAssertFalse(try XCTUnwrap(state.anchor).isPaused)
+        XCTAssertEqual(state.anchor?.position(at: time.advanced(by: .seconds(2))), 9000)
+        XCTAssertFalse(state.isObserverEcho(deviceID: "observer"))
+    }
+
+    func testObserverRegistrationCannotBeMistakenForPlayback() throws {
+        let echo = try statusFixture(author: "observer", active: "phone")
+        XCTAssertTrue(echo.isObserverEcho(deviceID: "observer"))
+        let actual = try statusFixture(author: "phone", active: "phone")
+        XCTAssertFalse(actual.isObserverEcho(deviceID: "observer"))
+    }
+
+    func testControllerAuthorshipDoesNotOverrideKnownIOSQueue() throws {
+        let data = Data("""
+        {
+          "timestamp_ms":"1700000005000",
+          "devices":[{"info":{"device_id":"phone","type":"IOS"}},
+                     {"info":{"device_id":"remote","type":"WEB"},"capabilities":{"can_be_player":false}}],
+          "player_state":{
+            "status":{"duration_ms":"90000","progress_ms":"3000","paused":true,
+                      "version":{"device_id":"remote","timestamp_ms":"1700000001000"}},
+            "player_queue":{"version":{"device_id":"phone","timestamp_ms":"1700000001000"},
+                            "playable_list":[{"playable_id":"11","playable_type":"TRACK"}]}
+          }
+        }
+        """.utf8)
+        let time = ContinuousClock().now
+        let state = try YnisonWire.state(from: data, observedAt: time)
+        XCTAssertEqual(state.playbackPhoneID(preferred: nil, nowMS: 1_700_000_005_000), "phone")
+        XCTAssertTrue(try XCTUnwrap(state.anchor).isPaused)
+        XCTAssertEqual(state.anchor?.position(at: time.advanced(by: .seconds(2))), 3000)
+    }
+
     func testRedirectRejectsOtherOriginsAndInjectsTicketOnlyIntoApprovedHost() throws {
         let reject = ["host.evil.example", "node.music.yandex.ru.evil.example", "node.music.yandex.ru@evil.example",
                       "a..music.yandex.ru", "node.music.yandex.ru:80", "x/music.yandex.ru"]

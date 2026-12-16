@@ -77,8 +77,12 @@ final class YnisonService {
                         let data = try await receive(socket, deadline: .seconds(hadState ? 30 : 12),
                                                      timeout: hadState ? .idle : .unavailable)
                         try Task.checkCancellation()
-                        return try YnisonWire.state(from: data, observedAt: clock.now)
+                        return try YnisonWire.state(from: data, observedAt: clock.now,
+                                                    receivedAtMS: Int(Date().timeIntervalSince1970 * 1000))
                     }
+                    // The companion cannot play or issue transport commands. Its own
+                    // empty registration state must never replace real playback.
+                    if frame.isObserverEcho(deviceID: deviceID) { continue }
                     try onState(frame)
                     hadState = true
                 } catch let diagnostic as YnisonDiagnostic where hadState && diagnostic.failure == .idle {
