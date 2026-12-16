@@ -383,10 +383,15 @@ final class PlayerModel {
                 let wait = retryRemaining()
                 if wait > 0 {
                     remoteStatus = "Сервис просит подождать"
-                    ynisonLog.event("waiting before network attempt remaining=\(wait)s")
-                    // Recheck long wall-clock windows periodically, without dialing.
-                    try await Task.sleep(for: .seconds(min(wait, 60)))
+                    ynisonLog.event("server cooldown active remaining=\(wait)s; network attempt suppressed")
+                    try await Task.sleep(for: .seconds(min(wait, 30)))
                     continue
+                }
+                if retryDate != nil {
+                    retryDate = nil
+                    retryMonotonic = nil
+                    UserDefaults.standard.removeObject(forKey: Self.retryKey)
+                    ynisonLog.event("server cooldown expired; automatic retry is now permitted")
                 }
                 if let deadline = nextDial, clock.now < deadline {
                     ynisonLog.event("local reconnect cooldown")
@@ -398,6 +403,7 @@ final class PlayerModel {
                 if retryRemaining() > 0 { continue }
                 syncMetrics.recordAttempt()
                 nextDial = clock.now.advanced(by: .seconds(5))
+                ynisonLog.event("network attempt #\(syncMetrics.connectionAttempts) after cooldown")
                 let profile: YnisonWire.ObserverProfile = useMobileYnisonProfile ? .mobile : .web
                 let connectedAt = clock.now
                 ynisonLog.event("connect profile=\(useMobileYnisonProfile ? "mobile" : "web") anyDevice=\(anyPlaybackDevice)")

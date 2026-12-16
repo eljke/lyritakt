@@ -494,8 +494,8 @@ private struct SettingsScreen: View {
                 Section("Устройство воспроизведения") {
                     Toggle("Любое устройство", isOn: Binding(get: { model.anyPlaybackDevice }, set: { model.anyPlaybackDevice = $0 }))
                         .accessibilityIdentifier("ynison.anyPlaybackDevice")
-                    Toggle("Мобильный профиль Ynison (эксперимент)", isOn: Binding(get: { model.useMobileYnisonProfile }, set: { model.useMobileYnisonProfile = $0 }))
-                    Text("Обычно используйте WEB-профиль. Мобильный профиль нужен только для сравнения совместимости. Любое устройство может показывать последний трек аккаунта, а не текущую песню iPhone.")
+                    Toggle("Android-профиль Ynison (эксперимент)", isOn: Binding(get: { model.useMobileYnisonProfile }, set: { model.useMobileYnisonProfile = $0 }))
+                    Text("По умолчанию используется WEB-профиль. Экспериментальный профиль имитирует Android-клиент, а не iOS-приложение; включайте его только для сравнения совместимости. Любое устройство может показывать последний трек аккаунта, а не текущую песню iPhone.")
                         .font(.footnote)
                     if !model.anyPlaybackDevice && !model.devices.isEmpty {
                         Picker("iPhone", selection: Binding(get: { model.preferredPhone }, set: { model.choosePhone($0) })) {
