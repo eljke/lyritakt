@@ -6,13 +6,20 @@ struct RecordingSearch: View {
     @Environment(\.dismiss) private var dismiss
     let model: PlayerModel
     @State private var byLink = true
-    @State private var link = ""
+    @State private var link: String
+    private let initialLink: String
     @State private var title = ""
     @State private var artist = ""
     @State private var album = ""
     @State private var duration = ""
     @State private var busy = false
     @State private var message = ""
+
+    init(model: PlayerModel, initialLink: String = "") {
+        self.model = model
+        self.initialLink = initialLink
+        _link = State(initialValue: initialLink)
+    }
 
     private var manual: Recording? {
         let parts = duration.split(separator: ":", omittingEmptySubsequences: false)
@@ -39,7 +46,9 @@ struct RecordingSearch: View {
                         if !link.isEmpty && Recording.trackID(from: link) == nil {
                             Text("Нужна полная ссылка на песню. Можно найти её по названию.").font(.footnote)
                         }
-                        Text("Скопируйте ссылку через «Поделиться» в Яндекс Музыке. В Яндекс отправится только номер песни.")
+                        Text(!initialLink.isEmpty && link == initialLink
+                            ? "Ссылка из очереди. В Яндекс отправится только номер песни."
+                            : "Скопируйте ссылку через «Поделиться» в Яндекс Музыке. В Яндекс отправится только номер песни.")
                             .font(.footnote)
                     } else {
                         TextField("Название песни", text: $title)

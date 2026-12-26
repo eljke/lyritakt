@@ -100,6 +100,8 @@ final class PlayerModel {
     private(set) var remoteStatus = "Подключите Яндекс Музыку"
     private(set) var devices: [YnisonWire.Device] = []
     private(set) var knownIOSCount = 0
+    private(set) var queueSearchLink: String?
+    private(set) var inferredFromStatus = false
     private(set) var lastYnisonDiagnostic: YnisonDiagnostic?
     private(set) var preferredPhone = ""
     private(set) var track: YnisonWire.Track?
@@ -132,6 +134,17 @@ final class PlayerModel {
         #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains(where: { ["--ui-demo", "--ui-long-cues", "--carplay-demo", "--render-demo-video"].contains($0) }) {
             mode = .demo
+        }
+        if ProcessInfo.processInfo.arguments.contains("--ui-offline-queue") {
+            let frame = """
+            {"devices":[{"info":{"device_id":"test","type":"IOS"},"is_offline":true}],
+             "player_state":{"player_queue":{"playable_list":[{"playable_id":"11","playable_type":"TRACK"}]}}}
+            """
+            hasToken = true
+            terminal = true
+            if let state = try? YnisonWire.state(from: Data(frame.utf8), observedAt: clock.now) {
+                apply(state)
+            }
         }
         if ProcessInfo.processInfo.arguments.contains("--ui-manual") { mode = .manual }
         if ProcessInfo.processInfo.arguments.contains("--ui-long-cues") {
@@ -469,6 +482,10 @@ final class PlayerModel {
     }
 
     private func apply(_ state: YnisonWire.State) {
+        defer {
+            queueSearchLink = state.queueSearchLink
+            inferredFromStatus = track != nil && state.inferredFromStatus
+        }
         let phones = state.devices.filter(\.isIOS)
         knownIOSCount = phones.count
         devices = phones.filter(\.isOnline)
@@ -476,7 +493,7 @@ final class PlayerModel {
         guard let chosenID else {
             clearTrack(discardImport: false)
             if devices.isEmpty {
-                remoteStatus = "Включите песню в Яндекс Музыке на iPhone"
+                remoteStatus = phones.isEmpty ? "Яндекс Музыка пока не видит iPhone" : "Яндекс Музыка показывает iPhone офлайн"
             } else if preferredPhone.isEmpty {
                 remoteStatus = "Выберите iPhone в настройках"
             } else {
@@ -526,6 +543,8 @@ final class PlayerModel {
     private func clearTrack(discardImport: Bool = true) {
         if track != nil || activeSourceID != nil { recordingRevision = UUID() }
         track = nil
+        queueSearchLink = nil
+        inferredFromStatus = false
         remoteAnchor = nil
         clearOnlineData()
         activeSourceID = nil

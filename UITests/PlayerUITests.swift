@@ -5,6 +5,22 @@ final class PlayerUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testOfflineQueuePrefillsSearchWithoutSubmitting() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-offline-queue"]
+        app.launch()
+        let queue = app.buttons["Песня из очереди"]
+        XCTAssertTrue(queue.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Выбрать iPhone"].exists)
+        queue.tap()
+        let link = app.textFields.firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        XCTAssertEqual(link.value as? String, "https://music.yandex.ru/track/11")
+        XCTAssertTrue(app.buttons["search.submit"].isEnabled)
+        app.buttons["Закрыть"].tap()
+        XCTAssertTrue(queue.waitForExistence(timeout: 5))
+    }
+
     func testManualPreviewWithoutAccount() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-manual"]

@@ -117,6 +117,21 @@ final class YnisonTests: XCTestCase {
         XCTAssertEqual(try decode(explicit).activeID, "head-unit")
     }
 
+    func testOfflineQueueOnlyOffersManualSearch() throws {
+        let frame = String(decoding: fixture(), as: UTF8.self)
+            .replacingOccurrences(of: #""activeDeviceIdOptional":"head-unit","#, with: "")
+            .replacingOccurrences(of: #""type":"IOS"}"#, with: #""type":"IOS"},"isOffline":true"#)
+        func decode(_ json: String) throws -> YnisonWire.State {
+            try YnisonWire.state(from: Data(json.utf8), observedAt: ContinuousClock().now)
+        }
+        let state = try decode(frame)
+        XCTAssertNil(state.activeID)
+        XCTAssertNil(state.phoneID(preferred: nil))
+        XCTAssertEqual(state.queueSearchLink, "https://music.yandex.ru/track/11")
+        XCTAssertNil(try decode(frame.replacingOccurrences(of: "11", with: "../22")).queueSearchLink)
+        XCTAssertNil(try YnisonWire.state(from: fixture(), observedAt: ContinuousClock().now).queueSearchLink)
+    }
+
     func testPauseAndStalePositionStayStill() {
         let time = ContinuousClock().now
         let paused = PlaybackAnchor(positionMS: 1000, durationMS: 50_000, isPaused: true, speed: 1, observedAt: time)

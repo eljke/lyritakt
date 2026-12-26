@@ -35,6 +35,12 @@ public enum YnisonWire {
         public let track: Track?
         public let anchor: PlaybackAnchor?
 
+        public var queueSearchLink: String? {
+            guard activeID?.isEmpty != false, let track else { return nil }
+            let link = "https://music.yandex.ru/track/\(track.id)"
+            return Recording.trackID(from: link) == track.id ? link : nil
+        }
+
         public func phoneID(preferred: String?) -> String? {
             let phones = devices.filter { $0.isIOS && $0.isOnline }.map(\.id)
             if let preferred { return phones.contains(preferred) ? preferred : nil }

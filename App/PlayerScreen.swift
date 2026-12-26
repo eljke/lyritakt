@@ -17,6 +17,7 @@ struct PlayerScreen: View {
     @State private var cardEnabled = false
     @State private var showSettings = false
     @State private var showSearch = false
+    @State private var queueLink = ""
     @State private var showPreview = false
     @State private var showKaraoke = false
     @State private var showImporter = false
@@ -103,8 +104,8 @@ struct PlayerScreen: View {
         .fullScreenCover(isPresented: $showKaraoke) {
             KaraokePreviewScreen(model: model)
         }
-        .sheet(isPresented: $showSearch) {
-            RecordingSearch(model: model)
+        .sheet(isPresented: $showSearch, onDismiss: { queueLink = "" }) {
+            RecordingSearch(model: model, initialLink: queueLink)
         }
         .sheet(isPresented: $showPreview) {
             PreviewEditor(model: model)
@@ -405,7 +406,20 @@ struct PlayerScreen: View {
             VStack(spacing: 14) {
                 if model.hasToken {
                     Button("Подключиться снова") { model.reconnect() }
-                    Button("Выбрать iPhone") { showSettings = true }
+                    if !model.devices.isEmpty {
+                        Button("Выбрать iPhone") { showSettings = true }
+                    }
+                    if let link = model.queueSearchLink {
+                        Button("Песня из очереди") {
+                            queueLink = link
+                            showSearch = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Text("В очереди может быть предыдущая песня. Таймер нужно запустить вручную.")
+                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    } else {
+                        Button("Найти текст вручную") { showSearch = true }
+                    }
                 } else {
                     Button("Подключить") { showSettings = true }
                         .buttonStyle(.borderedProminent)

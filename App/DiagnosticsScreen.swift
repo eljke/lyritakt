@@ -15,6 +15,11 @@ struct DiagnosticsScreen: View {
                 LabeledContent("Ynison", value: model.usesTimer ? "Выключен" : model.remoteStatus)
                 LabeledContent("Токен", value: model.hasToken ? "Сохранён" : "Отсутствует")
                 LabeledContent("Устройства iOS", value: "Онлайн: \(model.devices.count) из \(model.knownIOSCount)")
+                if model.track != nil {
+                    LabeledContent("Источник позиции", value: model.inferredFromStatus ? "Последний статус iPhone" : "Активный плеер")
+                } else if model.queueSearchLink != nil {
+                    LabeledContent("Очередь", value: "Песня без активного плеера")
+                }
                 LabeledContent("Кадры Ynison", value: String(model.syncMetrics.receivedFrames))
                 if let diagnostic = model.lastYnisonDiagnostic {
                     LabeledContent("Этап", value: diagnostic.stage.title)
