@@ -99,6 +99,24 @@ final class YnisonTests: XCTestCase {
         XCTAssertEqual(try YnisonWire.state(from: Data(zero.utf8), observedAt: now).anchor?.positionMS, 4000)
     }
 
+    func testFreshPhoneStatusCanIdentifyPlaybackWithoutActiveDevice() throws {
+        let frame = String(decoding: fixture(), as: UTF8.self)
+            .replacingOccurrences(of: #""activeDeviceIdOptional":"head-unit","#, with: "")
+            .replacingOccurrences(of: #""version":{"timestampMs""#, with: #""version":{"device_id":"phone","timestampMs""#)
+        func decode(_ json: String) throws -> YnisonWire.State {
+            try YnisonWire.state(from: Data(json.utf8), observedAt: ContinuousClock().now)
+        }
+        let state = try decode(frame)
+        XCTAssertEqual(state.activeID, "phone")
+        XCTAssertEqual(state.anchor?.positionMS, 7000)
+        XCTAssertNil(try decode(frame.replacingOccurrences(of: "1700000001000", with: "1699999960000")).activeID)
+        XCTAssertNil(try decode(frame.replacingOccurrences(of: "1700000001000", with: "1700000006000")).activeID)
+        XCTAssertNil(try decode(frame.replacingOccurrences(of: #""type":"IOS"}"#, with: #""type":"IOS"},"isOffline":true"#)).activeID)
+        XCTAssertNil(try decode(frame.replacingOccurrences(of: #""progressMs":"3000","#, with: "")).activeID)
+        let explicit = frame.replacingOccurrences(of: #""devices":"#, with: #""activeDeviceIdOptional":"head-unit","devices":"#)
+        XCTAssertEqual(try decode(explicit).activeID, "head-unit")
+    }
+
     func testPauseAndStalePositionStayStill() {
         let time = ContinuousClock().now
         let paused = PlaybackAnchor(positionMS: 1000, durationMS: 50_000, isPaused: true, speed: 1, observedAt: time)

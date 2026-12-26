@@ -31,6 +31,7 @@ public enum YnisonWire {
     public struct State {
         public let devices: [Device]
         public let activeID: String?
+        public let inferredFromStatus: Bool
         public let track: Track?
         public let anchor: PlaybackAnchor?
 
@@ -131,8 +132,19 @@ public enum YnisonWire {
         let reportedIndex = queue?.wire("currentPlayableIndex", "current_playable_index")
         let index = integer(reportedIndex) ?? (reportedIndex == nil ? 0 : -1)
         let track = list.indices.contains(index) ? parseTrack(list[index]) : nil
-        let anchor = player.flatMap { parseAnchor($0, frameMS: integer(object.wire("timestampMs", "timestamp_ms")), observedAt: observedAt) }
-        return State(devices: devices, activeID: activeID, track: track, anchor: anchor)
+        let frameMS = integer(object.wire("timestampMs", "timestamp_ms"))
+        let status = player?["status"] as? [String: Any]
+        let version = status?["version"] as? [String: Any]
+        let updateMS = integer(version?.wire("timestampMs", "timestamp_ms"))
+        let anchor = status.flatMap { parseAnchor($0, frameMS: frameMS, updateMS: updateMS, observedAt: observedAt) }
+        // A queue survives disconnects, so only a recent position from a connected phone can identify playback
+        if activeID?.isEmpty != false, track != nil, let anchor, anchor.positionMS < anchor.durationMS,
+           let frameMS, let updateMS, updateMS > 0, frameMS >= updateMS, frameMS - updateMS < 45_000,
+           let owner = version?.wire("deviceId", "device_id") as? String,
+           devices.contains(where: { $0.id == owner && $0.isIOS && $0.isOnline }) {
+            return State(devices: devices, activeID: owner, inferredFromStatus: true, track: track, anchor: anchor)
+        }
+        return State(devices: devices, activeID: activeID, inferredFromStatus: false, track: track, anchor: anchor)
     }
 
     private static func parseTrack(_ item: [String: Any]) -> Track? {
@@ -142,9 +154,9 @@ public enum YnisonWire {
         return Track(id: id, title: item["title"] as? String ?? "")
     }
 
-    private static func parseAnchor(_ player: [String: Any], frameMS: Int?, observedAt: ContinuousClock.Instant) -> PlaybackAnchor? {
-        guard let status = player["status"] as? [String: Any],
-              let duration = integer(status.wire("durationMs", "duration_ms")), (1...86_400_000).contains(duration) else { return nil }
+    private static func parseAnchor(_ status: [String: Any], frameMS: Int?, updateMS: Int?,
+                                    observedAt: ContinuousClock.Instant) -> PlaybackAnchor? {
+        guard let duration = integer(status.wire("durationMs", "duration_ms")), (1...86_400_000).contains(duration) else { return nil }
         guard let progress = integer(status.wire("progressMs", "progress_ms")), (0...duration).contains(progress) else { return nil }
         let isPaused: Bool
         if let value = status["paused"] {
@@ -161,8 +173,6 @@ public enum YnisonWire {
         } else {
             speed = 1
         }
-        let version = status["version"] as? [String: Any]
-        let updateMS = integer(version?.wire("timestampMs", "timestamp_ms"))
         // Use server time for initial correction and a monotonic clock after receipt
         var position = progress
         if !isPaused, let frameMS, let updateMS, updateMS > 0, frameMS >= updateMS {
