@@ -21,6 +21,29 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(queue.waitForExistence(timeout: 5))
     }
 
+    func testMatchLineStartsTimerAtChosenLyric() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-long-cues"]
+        app.launch()
+        let match = app.buttons["Синхронизировать по строке"]
+        XCTAssertTrue(match.waitForExistence(timeout: 8))
+        match.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("cue C")
+        XCTAssertTrue(app.buttons["cue.4000"].waitForNonExistence(timeout: 5))
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Line search"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let cue = app.buttons["cue.60000"]
+        XCTAssertTrue(cue.waitForExistence(timeout: 5))
+        cue.tap()
+        XCTAssertTrue(app.staticTexts["Текущая строка. Test cue C"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Пауза"].exists)
+    }
+
     func testManualPreviewWithoutAccount() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-manual"]
@@ -164,6 +187,12 @@ final class PlayerUITests: XCTestCase {
         attachment.name = "Timed H264 preview on iPhone simulator"
         attachment.lifetime = .keepAlways
         add(attachment)
+        app.buttons["Синхронизировать по строке"].tap()
+        let cue = app.buttons["cue.60000"]
+        XCTAssertTrue(cue.waitForExistence(timeout: 5))
+        cue.tap()
+        let matched = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Test cue C"), object: first)
+        XCTAssertEqual(XCTWaiter.wait(for: [matched], timeout: 10), .completed)
         let stop = app.buttons["Завершить показ"]
         stop.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 5))

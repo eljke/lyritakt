@@ -273,17 +273,13 @@ struct PlayerScreen: View {
                             VStack(alignment: .leading) { demoControls(position: position, paused: anchor.isPaused) }
                         }
                         .buttonStyle(.bordered)
+                        LineSyncButton(model: model)
                     } else {
                         ProgressView(value: Double(position), total: Double(anchor.durationMS))
                             .accessibilityLabel("Позиция воспроизведения")
                     }
                     if !model.lines.isEmpty && (model.mode == .ynison || model.lyricsLabel == "LRCLIB") {
                         Text(model.lyricsLabel).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if model.mode == .manual && anchor.isPaused && position == 0 {
-                        Text("Запустите таймер вместе с песней.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }

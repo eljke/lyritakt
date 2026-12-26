@@ -29,6 +29,7 @@ struct ParkedVideoScreen: View {
                                 model.setDemo(position: model.position(at: model.clock.now), paused: !paused)
                             }
                             .buttonStyle(.borderedProminent)
+                            LineSyncButton(model: model)
                             TimelineView(.periodic(from: .now, by: 0.3)) { _ in
                                 Slider(value: Binding(
                                     get: { Double(model.position(at: model.clock.now)) },

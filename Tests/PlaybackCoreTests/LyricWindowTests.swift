@@ -21,6 +21,19 @@ final class LyricWindowTests: XCTestCase {
         XCTAssertNil(LRC.window(in: lines, at: 8000)?.next)
     }
 
+    func testFindsBothChorusesAndSkipsBreaksAndEnd() throws {
+        let lines = try LRC.parse("""
+        [00:01][00:14]Всё, как раньше
+        [00:03]
+        [00:05]Куплет
+        [00:20]Конец
+        """)
+        let matches = LRC.searchableLines(in: lines, query: " ВСЕ  как ", durationMS: 20000)
+        XCTAssertEqual(matches.map(\.startMS), [1000, 14000])
+        XCTAssertEqual(LRC.searchableLines(in: lines, query: "", durationMS: 20000).map(\.startMS), [1000, 5000, 14000])
+        XCTAssertTrue(LRC.searchableLines(in: lines, query: "лишнее", durationMS: 20000).isEmpty)
+    }
+
     func testPauseAndResume() throws {
         let lines = try lyrics()
         let start = ContinuousClock().now

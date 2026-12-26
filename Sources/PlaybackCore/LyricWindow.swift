@@ -8,6 +8,17 @@ public struct LyricWindow: Equatable, Sendable {
 }
 
 public extension LRC {
+    static func searchableLines(in lines: [TimedLine], query: String, durationMS: Int) -> [TimedLine] {
+        func normalized(_ value: String) -> String {
+            value.lowercased().replacingOccurrences(of: "ё", with: "е")
+                .split { $0.isWhitespace || $0.isPunctuation }.joined(separator: " ")
+        }
+        let phrase = normalized(query)
+        return lines.filter {
+            $0.startMS < durationMS && !$0.text.isEmpty && (phrase.isEmpty || normalized($0.text).contains(phrase))
+        }
+    }
+
     static func window(in lines: [TimedLine], at positionMS: Int) -> LyricWindow? {
         guard !lines.isEmpty else { return nil }
         guard let index = currentIndex(in: lines, at: positionMS) else {
