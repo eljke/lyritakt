@@ -53,6 +53,23 @@ def summarize(state, track_aliases, device_aliases):
     )
 
 
+def summarize_status_origin(state):
+    status = state.player_state.status
+    version = status.version
+    owner_id = version.device_id
+    owner = next((item for item in state.devices if owner_id and item.info.device_id == owner_id), None)
+    valid_timestamp = 0 < version.timestamp_ms <= state.timestamp_ms
+    age = state.timestamp_ms - version.timestamp_ms if valid_timestamp else "-"
+    has_position = status.duration_ms > 0 and 0 <= status.progress_ms <= status.duration_ms
+    return (
+        f"owner={owner.info.type.name if owner else '-'} | "
+        f"owner_online={not owner.is_offline if owner else '-'} | "
+        f"status_age_ms={age} | queue_track={get_current_playable(state) is not None} | "
+        f"raw_position_ms={status.progress_ms if has_position else '-'} | "
+        f"paused={status.paused if has_position else '-'}"
+    )
+
+
 def check_music_account(token, direct):
     try:
         with requests.Session() as session:
@@ -87,6 +104,7 @@ def main():
     parser = argparse.ArgumentParser(description="Сравнить активный плеер Ynison с iPhone")
     parser.add_argument("--seconds", type=int, default=45, choices=range(5, 301), metavar="5..300")
     parser.add_argument("--direct", action="store_true", help="Не использовать прокси для этой проверки")
+    parser.add_argument("--compare-owner", action="store_true", help="Показать источник и возраст последнего статуса")
     args = parser.parse_args()
     logging.disable(logging.CRITICAL)
     if args.direct:
@@ -105,7 +123,10 @@ def main():
             print("Ynison state: OK. Устройства iOS показаны как всего/онлайн.", flush=True)
             deadline = time.monotonic() + args.seconds
             while time.monotonic() < deadline:
-                line = summarize(client.state, track_aliases, device_aliases)
+                state = client.state
+                line = summarize(state, track_aliases, device_aliases)
+                if args.compare_owner:
+                    line += " | " + summarize_status_origin(state)
                 print(f"{time.strftime('%H:%M:%S')} | {line}", flush=True)
                 time.sleep(2)
     except Exception as error:
