@@ -143,6 +143,7 @@ struct PlayerScreen: View {
             if !isObserving { model.suspend() }
         }
         .onChange(of: scenePhase) { _, phase in
+            model.logContext("scene phase=\(String(describing: phase))")
             model.motionProbe.expireIfNeeded()
             if phase == .active { model.resumeAfterUnlock() }
         }
@@ -352,6 +353,13 @@ struct PlayerScreen: View {
             } else if model.hasToken {
                 Image(systemName: "iphone").font(.largeTitle).foregroundStyle(.secondary)
                 Text(model.remoteStatus).font(.headline)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let remaining = model.retryRemaining(at: context.date)
+                    if remaining > 0 {
+                        Text("Повтор через \(remaining / 60) мин \(remaining % 60) с")
+                            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
             } else {
                 Image(systemName: "music.note").font(.largeTitle).foregroundStyle(.secondary)
                 Text("Подключите Яндекс Музыку").font(.title2.bold())
@@ -390,6 +398,9 @@ struct PlayerScreen: View {
                     Button("Повторить поиск") { model.retryLyrics() }
                 }
             } else {
+                if !model.lyricsDurationWarning.isEmpty {
+                    Text(model.lyricsDurationWarning).font(.footnote).foregroundStyle(.secondary)
+                }
                 Stepper(value: Binding(get: { model.offsetMS }, set: { model.setOffset($0) }), in: -5000...5000, step: 250) {
                     Text("Сдвиг текста \(Double(model.offsetMS) / 1000, format: .number.precision(.fractionLength(2))) с")
                 }
@@ -406,7 +417,7 @@ struct PlayerScreen: View {
             VStack(spacing: 14) {
                 if model.hasToken {
                     Button("Подключиться снова") { model.reconnect() }
-                    if !model.devices.isEmpty {
+                    if !model.anyPlaybackDevice && !model.devices.isEmpty {
                         Button("Выбрать iPhone") { showSettings = true }
                     }
                     if let link = model.queueSearchLink {
@@ -493,8 +504,13 @@ private struct SettingsScreen: View {
                     }
                     if !message.isEmpty { Text(message).foregroundStyle(.red) }
                 }
-                if !model.devices.isEmpty {
-                    Section("Устройство воспроизведения") {
+                Section("Устройство воспроизведения") {
+                    Toggle("Любое устройство", isOn: Binding(get: { model.anyPlaybackDevice }, set: { model.anyPlaybackDevice = $0 }))
+                        .accessibilityIdentifier("ynison.anyPlaybackDevice")
+                    Toggle("Мобильное подключение (эксперимент)", isOn: Binding(get: { model.useMobileYnisonProfile }, set: { model.useMobileYnisonProfile = $0 }))
+                    Text("«Любое устройство» учитывает и другие плееры аккаунта. Может появиться предыдущая песня. Мобильное подключение использует профиль Android.")
+                        .font(.footnote)
+                    if !model.anyPlaybackDevice && !model.devices.isEmpty {
                         Picker("iPhone", selection: Binding(get: { model.preferredPhone }, set: { model.choosePhone($0) })) {
                             Text("Автоматически").tag("")
                             ForEach(model.devices) { device in
