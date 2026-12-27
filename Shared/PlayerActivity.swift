@@ -20,6 +20,7 @@ struct PlayerActivity: ActivityAttributes {
         var lyrics: Lyrics? = nil
         var timer: ClosedRange<Date>? = nil
         var manual: Bool? = nil
+        var updatesPaused: Bool? = nil
     }
 
     static var labLyricsEnabled: Bool {

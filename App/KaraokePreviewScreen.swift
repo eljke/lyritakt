@@ -217,6 +217,7 @@ struct KaraokePreviewScreen: View {
                                    paused: model.demoAnchor.isPaused)
                     } label: { Image(systemName: "goforward.5") }
                     .accessibilityLabel("Вперёд 5 секунд")
+                    LineSyncButton(model: model).labelStyle(.iconOnly)
                 }
                 .buttonStyle(.bordered)
             } else {

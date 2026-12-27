@@ -5,6 +5,57 @@ final class PlayerUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testOfflineQueuePrefillsSearchWithoutSubmitting() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-offline-queue"]
+        app.launch()
+        let queue = app.buttons["Песня из очереди"]
+        XCTAssertTrue(queue.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Выбрать iPhone"].exists)
+        queue.tap()
+        let link = app.textFields.firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        XCTAssertEqual(link.value as? String, "https://music.yandex.ru/track/11")
+        XCTAssertTrue(app.buttons["search.submit"].isEnabled)
+        app.buttons["Закрыть"].tap()
+        XCTAssertTrue(queue.waitForExistence(timeout: 5))
+    }
+
+    func testMatchLineStartsTimerAtChosenLyric() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-long-cues"]
+        app.launch()
+        let match = app.buttons["Синхронизировать по строке"]
+        XCTAssertTrue(match.waitForExistence(timeout: 8))
+        match.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("cue C")
+        XCTAssertTrue(app.buttons["cue.4000"].waitForNonExistence(timeout: 5))
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Line search"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let cue = app.buttons["cue.60000"]
+        XCTAssertTrue(cue.waitForExistence(timeout: 5))
+        cue.tap()
+        XCTAssertTrue(app.staticTexts["Текущая строка. Test cue C"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Пауза"].exists)
+    }
+
+    func testShortcutOpensCleanLinkWithoutConsentToSearch() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-shared-song"]
+        app.launch()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "https://music.yandex.ru/track/42")
+        XCTAssertTrue(app.buttons["search.submit"].isEnabled)
+        app.buttons["Закрыть"].tap()
+        XCTAssertTrue(app.buttons["Настройки"].waitForExistence(timeout: 5))
+    }
+
     func testManualPreviewWithoutAccount() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-manual"]
@@ -65,6 +116,19 @@ final class PlayerUITests: XCTestCase {
         attachment.name = "Демо на iPhone"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    func testActivityWaitsForPlayback() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--activity-inspector"]
+        app.launch()
+        let playback = app.staticTexts["lab.activity.playback"]
+        XCTAssertTrue(playback.waitForExistence(timeout: 10))
+        XCTAssertEqual(playback.label, "none")
+        app.buttons["lab.activity.toggle"].tap()
+        let appeared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", "none"), object: playback)
+        appeared.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [appeared], timeout: 3), .completed)
     }
 
     func testLabPublishesRealActivityContent() {
@@ -135,6 +199,12 @@ final class PlayerUITests: XCTestCase {
         attachment.name = "Timed H264 preview on iPhone simulator"
         attachment.lifetime = .keepAlways
         add(attachment)
+        app.buttons["Синхронизировать по строке"].tap()
+        let cue = app.buttons["cue.60000"]
+        XCTAssertTrue(cue.waitForExistence(timeout: 5))
+        cue.tap()
+        let matched = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Test cue C"), object: first)
+        XCTAssertEqual(XCTWaiter.wait(for: [matched], timeout: 10), .completed)
         let stop = app.buttons["Завершить показ"]
         stop.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 5))

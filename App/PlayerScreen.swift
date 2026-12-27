@@ -16,7 +16,18 @@ struct PlayerScreen: View {
     @State private var activity = ActivityCard()
     @State private var cardEnabled = false
     @State private var showSettings = false
-    @State private var showSearch = false
+    private struct SearchRequest: Identifiable {
+        let id = UUID()
+        let link: String
+        var autoSubmit = false
+    }
+
+    private var pendingSong: String? {
+        guard searchRequest == nil, !showKaraoke, !showSettings, !showPreview, !showImporter else { return nil }
+        return SharedSongInbox.shared.link
+    }
+
+    @State private var searchRequest: SearchRequest?
     @State private var showPreview = false
     @State private var showKaraoke = false
     @State private var showImporter = false
@@ -103,8 +114,13 @@ struct PlayerScreen: View {
         .fullScreenCover(isPresented: $showKaraoke) {
             KaraokePreviewScreen(model: model)
         }
-        .sheet(isPresented: $showSearch) {
-            RecordingSearch(model: model)
+        .onChange(of: pendingSong, initial: true) { _, link in
+            guard let link else { return }
+            SharedSongInbox.shared.link = nil
+            searchRequest = SearchRequest(link: link, autoSubmit: model.autoSearch)
+        }
+        .sheet(item: $searchRequest) { request in
+            RecordingSearch(model: model, initialLink: request.link, autoSubmit: request.autoSubmit)
         }
         .sheet(isPresented: $showPreview) {
             PreviewEditor(model: model)
@@ -138,6 +154,7 @@ struct PlayerScreen: View {
             if !isObserving { model.suspend() }
         }
         .onChange(of: scenePhase) { _, phase in
+            model.logContext("scene phase=\(String(describing: phase))")
             model.motionProbe.expireIfNeeded()
             if phase == .active { model.resumeAfterUnlock() }
         }
@@ -149,6 +166,13 @@ struct PlayerScreen: View {
             if !available { model.motionProbe.stop(reason: "Доступ к Ynison отключён") }
         }
         #if targetEnvironment(simulator)
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("--ui-shared-song") else { return }
+            model.autoSearch = false
+            var intent = SharedSongIntent()
+            intent.input = "Песня https://music.yandex.ru/album/11/track/42?utm_source=share"
+            _ = try? await intent.perform()
+        }
         .task(id: scenePhase) {
             guard scenePhase == .active, ProcessInfo.processInfo.arguments.contains("--carplay-demo") else { return }
             model.setDemo(position: 0, paused: false)
@@ -177,6 +201,10 @@ struct PlayerScreen: View {
                 if PlayerActivity.labLyricsEnabled { await activity.stop() }
                 else if model.usesTimer {
                     _ = try? await activity.publish(model.activityState(forceStale: false), start: false)
+                } else {
+                    let paused = PlayerActivity.ContentState(title: "", artist: "",
+                                                             playback: .disconnected, updatesPaused: true)
+                    _ = try? await activity.publish(paused, start: false)
                 }
                 return
             }
@@ -195,8 +223,10 @@ struct PlayerScreen: View {
                         model.activityState(forceStale: !running && validity <= .zero),
                         start: start && running,
                         validFor: validity)
-                    if submitted { model.motionProbe.recordActivitySubmission() }
-                    start = false
+                    if submitted {
+                        model.motionProbe.recordActivitySubmission()
+                        start = false
+                    }
                     try await Task.sleep(for: .milliseconds(PlayerActivity.labLyricsEnabled ? 250 : (running ? 1000 : 2000)))
                 } catch is CancellationError {
                     return
@@ -262,17 +292,13 @@ struct PlayerScreen: View {
                             VStack(alignment: .leading) { demoControls(position: position, paused: anchor.isPaused) }
                         }
                         .buttonStyle(.bordered)
+                        LineSyncButton(model: model)
                     } else {
                         ProgressView(value: Double(position), total: Double(anchor.durationMS))
                             .accessibilityLabel("Позиция воспроизведения")
                     }
                     if !model.lines.isEmpty && (model.mode == .ynison || model.lyricsLabel == "LRCLIB") {
                         Text(model.lyricsLabel).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if model.mode == .manual && anchor.isPaused && position == 0 {
-                        Text("Запустите таймер вместе с песней.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -345,6 +371,13 @@ struct PlayerScreen: View {
             } else if model.hasToken {
                 Image(systemName: "iphone").font(.largeTitle).foregroundStyle(.secondary)
                 Text(model.remoteStatus).font(.headline)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let remaining = model.retryRemaining(at: context.date)
+                    if remaining > 0 {
+                        Text("Повтор через \(remaining / 60) мин \(remaining % 60) с")
+                            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
             } else {
                 Image(systemName: "music.note").font(.largeTitle).foregroundStyle(.secondary)
                 Text("Подключите Яндекс Музыку").font(.title2.bold())
@@ -359,7 +392,7 @@ struct PlayerScreen: View {
 
     private var manualActions: some View {
         VStack(spacing: 14) {
-            Button("Найти текст", systemImage: "magnifyingglass") { showSearch = true }
+            Button("Найти текст", systemImage: "magnifyingglass") { searchRequest = SearchRequest(link: "") }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
             Button("Загрузить текст", systemImage: "doc.badge.plus") { showPreview = true }
@@ -383,6 +416,9 @@ struct PlayerScreen: View {
                     Button("Повторить поиск") { model.retryLyrics() }
                 }
             } else {
+                if !model.lyricsDurationWarning.isEmpty {
+                    Text(model.lyricsDurationWarning).font(.footnote).foregroundStyle(.secondary)
+                }
                 Stepper(value: Binding(get: { model.offsetMS }, set: { model.setOffset($0) }), in: -5000...5000, step: 250) {
                     Text("Сдвиг текста \(Double(model.offsetMS) / 1000, format: .number.precision(.fractionLength(2))) с")
                 }
@@ -399,12 +435,24 @@ struct PlayerScreen: View {
             VStack(spacing: 14) {
                 if model.hasToken {
                     Button("Подключиться снова") { model.reconnect() }
-                    Button("Выбрать iPhone") { showSettings = true }
+                    if !model.anyPlaybackDevice && !model.devices.isEmpty {
+                        Button("Выбрать iPhone") { showSettings = true }
+                    }
+                    if let link = model.queueSearchLink {
+                        Button("Песня из очереди") {
+                            searchRequest = SearchRequest(link: link)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Text("В очереди может быть предыдущая песня. Таймер нужно запустить вручную.")
+                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    } else {
+                        Button("Найти текст вручную") { searchRequest = SearchRequest(link: "") }
+                    }
                 } else {
                     Button("Подключить") { showSettings = true }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
-                    Button("Найти текст вручную") { model.mode = .manual; showSearch = true }
+                    Button("Найти текст вручную") { model.mode = .manual; searchRequest = SearchRequest(link: "") }
                 }
             }
             .frame(maxWidth: .infinity)
@@ -474,8 +522,13 @@ private struct SettingsScreen: View {
                     }
                     if !message.isEmpty { Text(message).foregroundStyle(.red) }
                 }
-                if !model.devices.isEmpty {
-                    Section("Устройство воспроизведения") {
+                Section("Устройство воспроизведения") {
+                    Toggle("Любое устройство", isOn: Binding(get: { model.anyPlaybackDevice }, set: { model.anyPlaybackDevice = $0 }))
+                        .accessibilityIdentifier("ynison.anyPlaybackDevice")
+                    Toggle("Мобильное подключение (эксперимент)", isOn: Binding(get: { model.useMobileYnisonProfile }, set: { model.useMobileYnisonProfile = $0 }))
+                    Text("«Любое устройство» учитывает и другие плееры аккаунта. Может появиться предыдущая песня. Мобильное подключение использует профиль Android.")
+                        .font(.footnote)
+                    if !model.anyPlaybackDevice && !model.devices.isEmpty {
                         Picker("iPhone", selection: Binding(get: { model.preferredPhone }, set: { model.choosePhone($0) })) {
                             Text("Автоматически").tag("")
                             ForEach(model.devices) { device in

@@ -119,6 +119,7 @@ private func status(_ context: ActivityViewContext<PlayerActivity>) -> String {
         if context.state.playback == .disconnected || (context.isStale && context.state.timer != nil) { return "Завершено" }
         return context.state.playback == .paused ? "Пауза" : "Ручной таймер"
     }
+    if context.state.updatesPaused == true { return "Обновление на паузе" }
     if context.isStale { return "Откройте LyriTakt" }
     switch context.state.playback {
     case .playing: return "Сейчас играет"
