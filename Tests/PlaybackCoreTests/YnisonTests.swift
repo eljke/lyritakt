@@ -342,6 +342,51 @@ final class YnisonTests: XCTestCase {
         XCTAssertTrue(disconnect.isServerDisconnect)
     }
 
+    func testDeviceUpdatesCannotRefreshPlaybackOrMoveItToAnotherPhone() throws {
+        var stream = YnisonWire.StateAccumulator()
+        let start = ContinuousClock().now
+        func receive(_ data: Data, _ seconds: Int) throws -> YnisonWire.State {
+            try XCTUnwrap(stream.ingest(data, observerID: "observer", observedAt: start.advanced(by: .seconds(seconds))))
+        }
+        let initial = try receive(fixture(), 0)
+        let roster = try receive(Data(#"{"devices":[]}"#.utf8), 3)
+        XCTAssertEqual(roster.anchor, initial.anchor)
+        XCTAssertEqual(roster.anchor?.position(at: start.advanced(by: .seconds(3))), 10000)
+        let repeatFrame = try receive(fixture(), 46)
+        XCTAssertTrue(try XCTUnwrap(repeatFrame.anchor).isStale(at: start.advanced(by: .seconds(46))))
+        let switched = try receive(Data(#"{"active_device_id_optional":"phone"}"#.utf8), 47)
+        XCTAssertNil(switched.anchor)
+        XCTAssertEqual(switched.track?.id, "11")
+        let seek = try receive(Data(#"{"player_state":{"status":{"duration_ms":90000,"progress_ms":1500,"paused":true}}}"#.utf8), 48)
+        XCTAssertEqual(seek.anchor?.positionMS, 1500)
+        XCTAssertEqual(seek.anchor?.isPaused, true)
+    }
+
+    func testActivePlaybackRefreshIsIndependentOfRosterTraffic() throws {
+        var stream = YnisonWire.StateAccumulator()
+        let start = ContinuousClock().now
+        _ = try stream.ingest(fixture(), observerID: "observer", observedAt: start)
+        let later = start.advanced(by: .seconds(30))
+        _ = try stream.ingest(Data(#"{"devices":[]}"#.utf8), observerID: "observer", observedAt: later)
+        XCTAssertLessThan(stream.receiveTimeout(at: later) + .seconds(5), .seconds(15))
+        XCTAssertGreaterThan(stream.receiveTimeout(at: later), .zero)
+        XCTAssertEqual(stream.receiveTimeout(at: start.advanced(by: .seconds(45))), .zero)
+        let paused = Data(#"{"player_state":{"status":{"duration_ms":90000,"progress_ms":32000,"paused":true}}}"#.utf8)
+        _ = try stream.ingest(paused, observerID: "observer", observedAt: later)
+        XCTAssertEqual(stream.receiveTimeout(at: later), .seconds(120))
+    }
+
+    func testInterruptedQueueCannotTriggerFalseResume() throws {
+        var tracker = YnisonWire.AccountPlaybackTracker()
+        let start = ContinuousClock().now
+        _ = tracker.resolve(try pausedAccountFrame(position: 1000, version: 1000, at: start))
+        let changed = try YnisonWire.state(from: Data(#"{"player_state":{"player_queue":{"playable_list":[{"playable_id":"12","playable_type":"TRACK"}]}}}"#.utf8), observedAt: start.advanced(by: .seconds(1)))
+        XCTAssertNil(tracker.resolve(changed))
+        let back = try pausedAccountFrame(position: 1000, version: 3000, at: start.advanced(by: .seconds(2)))
+        XCTAssertEqual(tracker.resolve(back)?.isPaused, true)
+        XCTAssertEqual(tracker.confidence, .unknown)
+    }
+
     func testJournalUsesAliasesAndBoundedHistory() throws {
         var journal = YnisonJournal()
         let state = try statusFixture(author: "private-author")

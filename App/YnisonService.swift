@@ -77,8 +77,13 @@ final class YnisonService {
             var accumulator = YnisonWire.StateAccumulator()
             while !Task.isCancelled {
                 do {
+                    let timeout = hadState ? accumulator.receiveTimeout(at: clock.now) : .seconds(12)
+                    if timeout <= .zero {
+                        onTrace("playback snapshot refresh")
+                        return
+                    }
                     let frame = try await checked(.state, socket) {
-                        let data = try await receive(socket, deadline: .seconds(hadState ? 120 : 12),
+                        let data = try await receive(socket, deadline: timeout,
                                                      timeout: hadState ? .idle : .unavailable)
                         try Task.checkCancellation()
                         let state = try accumulator.ingest(data, observerID: deviceID, observedAt: clock.now,

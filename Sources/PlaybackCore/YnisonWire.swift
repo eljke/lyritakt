@@ -45,7 +45,7 @@ public enum YnisonWire {
         public let devices: [Device]
         public let activeID: String?
         public let track: Track?
-        public let anchor: PlaybackAnchor?
+        public fileprivate(set) var anchor: PlaybackAnchor?
         public let queueItemCount: Int
         public let hasStatus: Bool
         public let statusDeviceID: String?
@@ -188,9 +188,19 @@ public enum YnisonWire {
     public struct StateAccumulator {
         private var snapshot: [String: Any] = [:]
         private var player: [String: Any] = [:]
+        private var lastAnchor: PlaybackAnchor?
         public private(set) var frameKind = ""
 
         public init() {}
+
+        public func receiveTimeout(at now: ContinuousClock.Instant) -> Duration {
+            guard let lastAnchor, !lastAnchor.isPaused, lastAnchor.positionMS < lastAnchor.durationMS,
+                  let active = snapshot["activeDeviceIdOptional"] as? String, !active.isEmpty else {
+                return .seconds(120)
+            }
+            // Reserve five seconds for reconnect backoff and five for the new snapshot
+            return max(.zero, now.duration(to: lastAnchor.observedAt.advanced(by: .seconds(35))))
+        }
 
         public mutating func ingest(_ data: Data, observerID: String,
                                     observedAt: ContinuousClock.Instant, receivedAtMS: Int? = nil) throws -> State? {
@@ -205,7 +215,13 @@ public enum YnisonWire {
                 throw YnisonFailure.invalidResponse
             }
             if let devices = frame["devices"] { snapshot["devices"] = devices }
-            if let active, active as? String != observerID { snapshot["activeDeviceIdOptional"] = active }
+            if let active = active as? String, active != observerID {
+                if let previous = snapshot["activeDeviceIdOptional"] as? String,
+                   !previous.isEmpty, previous != active {
+                    player.removeValue(forKey: "status")
+                }
+                snapshot["activeDeviceIdOptional"] = active
+            }
             func author(_ block: [String: Any]) -> String? {
                 (block["version"] as? [String: Any])?.wire("deviceId", "device_id") as? String
             }
@@ -220,7 +236,11 @@ public enum YnisonWire {
                 }
                 player["playerQueue"] = queue
             }
+            // Only a new player event can advance the freshness deadline
+            let previousStatus = player["status"] as? NSDictionary
+            var reuseAnchor = previousStatus != nil
             if let status, author(status) != observerID {
+                reuseAnchor = previousStatus?.isEqual(to: status) == true
                 if author(status) == "server-paused-on-active-device-disconnecting", active == nil {
                     snapshot["activeDeviceIdOptional"] = ""
                 }
@@ -229,7 +249,10 @@ public enum YnisonWire {
             snapshot["playerState"] = player
             snapshot["timestampMs"] = frame.wire("timestampMs", "timestamp_ms") ?? receivedAtMS
             let merged = try JSONSerialization.data(withJSONObject: snapshot)
-            return try YnisonWire.state(from: merged, observedAt: observedAt, receivedAtMS: receivedAtMS)
+            var state = try YnisonWire.state(from: merged, observedAt: observedAt, receivedAtMS: receivedAtMS)
+            if reuseAnchor { state.anchor = lastAnchor }
+            lastAnchor = state.anchor
+            return state
         }
     }
 
@@ -251,7 +274,10 @@ public enum YnisonWire {
         }
 
         public mutating func resolve(_ state: State) -> PlaybackAnchor? {
-            guard let track = state.track, let anchor = state.anchor, anchor.isValid else { return nil }
+            guard let track = state.track, let anchor = state.anchor, anchor.isValid else {
+                reset()
+                return nil
+            }
             let prior = previous
             let old = effective
             if let prior, prior.track?.id == track.id, prior.statusDeviceID == state.statusDeviceID,
