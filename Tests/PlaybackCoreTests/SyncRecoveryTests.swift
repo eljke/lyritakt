@@ -60,6 +60,7 @@ final class SyncRecoveryTests: XCTestCase {
         let now = ContinuousClock().now
         let first = PlaybackAnchor(positionMS: 0, durationMS: 60000, isPaused: false, speed: 1, observedAt: now)
         var metrics = SyncRecoveryMetrics()
+        metrics.recordCorrection(previous: first, received: first)
         for time in [now.advanced(by: .seconds(-1)), now.advanced(by: .seconds(45))] {
             let next = PlaybackAnchor(positionMS: 10, durationMS: 60000, isPaused: false, speed: 1, observedAt: time)
             metrics.recordCorrection(previous: first, received: next)

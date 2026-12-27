@@ -78,7 +78,7 @@ public struct SyncRecoveryMetrics: Equatable, Codable, Sendable {
               received.speed.isFinite, received.speed >= 0, received.speed <= 16,
               (0...received.durationMS).contains(received.positionMS),
               (0...previous.durationMS).contains(previous.positionMS),
-              previous.observedAt <= received.observedAt,
+              previous.observedAt < received.observedAt,
               !previous.isStale(at: received.observedAt)
         else { return }
         let predicted = previous.position(at: received.observedAt)
