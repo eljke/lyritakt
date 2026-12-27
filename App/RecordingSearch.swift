@@ -12,10 +12,11 @@ struct RecordingSearch: View {
     @State private var artist = ""
     @State private var album = ""
     @State private var duration = ""
-    @State private var busy = false
+    @State private var busy: Bool
     @State private var message = ""
 
-    init(model: PlayerModel, initialLink: String = "") {
+    init(model: PlayerModel, initialLink: String = "", autoSubmit: Bool = false) {
+        _busy = State(initialValue: autoSubmit)
         self.model = model
         self.initialLink = initialLink
         _link = State(initialValue: initialLink)
@@ -47,7 +48,7 @@ struct RecordingSearch: View {
                             Text("Нужна полная ссылка на песню. Можно найти её по названию.").font(.footnote)
                         }
                         Text(!initialLink.isEmpty && link == initialLink
-                            ? "Ссылка из очереди. В Яндекс отправится только номер песни."
+                            ? "В Яндекс отправится только номер песни."
                             : "Скопируйте ссылку через «Поделиться» в Яндекс Музыке. В Яндекс отправится только номер песни.")
                             .font(.footnote)
                     } else {

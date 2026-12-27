@@ -94,6 +94,13 @@ public struct Recording: Equatable, Sendable {
         return best.lines
     }
 
+    public static func sharedTrackLink(_ input: String) -> String? {
+        guard input.utf8.count <= 16_384 else { return nil }
+        let ids = Set(input.split(whereSeparator: \.isWhitespace).compactMap { trackID(from: String($0)) })
+        guard ids.count == 1, let id = ids.first else { return nil }
+        return "https://music.yandex.ru/track/\(id)"
+    }
+
     public static func trackID(from link: String) -> String? {
         guard let url = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme == "https", url.host() == "music.yandex.ru",

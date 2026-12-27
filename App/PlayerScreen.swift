@@ -19,6 +19,12 @@ struct PlayerScreen: View {
     private struct SearchRequest: Identifiable {
         let id = UUID()
         let link: String
+        var autoSubmit = false
+    }
+
+    private var pendingSong: String? {
+        guard searchRequest == nil, !showKaraoke, !showSettings, !showPreview, !showImporter else { return nil }
+        return SharedSongInbox.shared.link
     }
 
     @State private var searchRequest: SearchRequest?
@@ -108,8 +114,13 @@ struct PlayerScreen: View {
         .fullScreenCover(isPresented: $showKaraoke) {
             KaraokePreviewScreen(model: model)
         }
+        .onChange(of: pendingSong, initial: true) { _, link in
+            guard let link else { return }
+            SharedSongInbox.shared.link = nil
+            searchRequest = SearchRequest(link: link, autoSubmit: model.autoSearch)
+        }
         .sheet(item: $searchRequest) { request in
-            RecordingSearch(model: model, initialLink: request.link)
+            RecordingSearch(model: model, initialLink: request.link, autoSubmit: request.autoSubmit)
         }
         .sheet(isPresented: $showPreview) {
             PreviewEditor(model: model)
@@ -155,6 +166,13 @@ struct PlayerScreen: View {
             if !available { model.motionProbe.stop(reason: "Доступ к Ynison отключён") }
         }
         #if targetEnvironment(simulator)
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("--ui-shared-song") else { return }
+            model.autoSearch = false
+            var intent = SharedSongIntent()
+            intent.input = "Песня https://music.yandex.ru/album/11/track/42?utm_source=share"
+            _ = try? await intent.perform()
+        }
         .task(id: scenePhase) {
             guard scenePhase == .active, ProcessInfo.processInfo.arguments.contains("--carplay-demo") else { return }
             model.setDemo(position: 0, paused: false)

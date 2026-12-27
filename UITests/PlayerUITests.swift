@@ -44,6 +44,18 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Пауза"].exists)
     }
 
+    func testShortcutOpensCleanLinkWithoutConsentToSearch() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-shared-song"]
+        app.launch()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "https://music.yandex.ru/track/42")
+        XCTAssertTrue(app.buttons["search.submit"].isEnabled)
+        app.buttons["Закрыть"].tap()
+        XCTAssertTrue(app.buttons["Настройки"].waitForExistence(timeout: 5))
+    }
+
     func testManualPreviewWithoutAccount() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-manual"]

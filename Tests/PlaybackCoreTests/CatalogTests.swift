@@ -43,6 +43,18 @@ final class CatalogTests: XCTestCase {
         XCTAssertTrue(try song.searchLyrics(from: Data(response.utf8)).isEmpty)
     }
 
+    func testSharedSongStripsTrackingAndRejectsAmbiguousInput() {
+        let link = "https://music.yandex.ru/album/11/track/42?utm_source=share#part"
+        let clean = "https://music.yandex.ru/track/42"
+        XCTAssertEqual(Recording.sharedTrackLink(link), clean)
+        XCTAssertEqual(Recording.sharedTrackLink("Песня — Исполнитель\n" + link), clean)
+        XCTAssertEqual(Recording.sharedTrackLink(link + " " + clean), clean)
+        XCTAssertNil(Recording.sharedTrackLink(link + " https://music.yandex.ru/track/43"))
+        XCTAssertNil(Recording.sharedTrackLink("https://music.yandex.ru.example/track/42"))
+        XCTAssertNil(Recording.sharedTrackLink("https://music.yandex.ru/album/42"))
+        XCTAssertNil(Recording.sharedTrackLink("https://user@music.yandex.ru/track/42"))
+    }
+
     func testTrackLinkOnlyExtractsNumericID() {
         XCTAssertEqual(Recording.trackID(from: "https://music.yandex.ru/album/12/track/34?utm_source=copy"), "34")
         XCTAssertEqual(Recording.trackID(from: "https://music.yandex.ru/track/42"), "42")
